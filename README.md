@@ -20,7 +20,17 @@ the scanner's buttons. IRIS only ships drivers for Windows and macOS.
 Deliberately left out: firmware updates, writing to the scanner's memory, changing the button display. OCR is a job for other tools.
 
 ## Install
-There are no prebuilt packages yet. You need CMake, a C compiler, pkg-config and the development files of SANE, libusb-1.0 and libjpeg.
+Beta packages for x86_64 are on the [releases page](https://github.com/ToastKiste21/sane-iriscan/releases). They are unsigned; compare the checksums in `SHA256SUMS`.
+```sh
+sudo apt install ./sane-iriscan_0.2.0_debian_amd64.deb                                   # Debian stable
+sudo apt install ./sane-iriscan_0.2.0_ubuntu24.04_amd64.deb                              # Ubuntu 24.04
+sudo dnf install --nogpgcheck ./sane-iriscan-0.2.0-1.fedora.x86_64.rpm                   # Fedora
+sudo zypper install --allow-unsigned-rpm ./sane-iriscan-0.2.0-1.opensuse.x86_64.rpm      # openSUSE Tumbleweed
+sudo pacman -U ./sane-iriscan-0.2.0-1-x86_64.pkg.tar.zst                                 # Arch
+```
+
+### Build it yourself
+You need CMake, a C compiler, pkg-config and the development files of SANE, libusb-1.0 and libjpeg.
 ```sh
 # Debian/Ubuntu:  sudo apt install build-essential cmake pkg-config libsane-dev libusb-1.0-0-dev libjpeg-dev sane-utils
 # Fedora:         sudo dnf install gcc cmake sane-backends-devel sane-backends libusb1-devel libjpeg-turbo-devel
