@@ -1,0 +1,7 @@
+#!/bin/sh
+# udev-Regel sofort wirksam machen; ohne laufendes udev (Container) nichts tun
+if [ -S /run/udev/control ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload || :
+    udevadm trigger --subsystem-match=usb --attr-match=idVendor=0a38 || :
+fi
+exit 0
