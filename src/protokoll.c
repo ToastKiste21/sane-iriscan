@@ -1,4 +1,5 @@
-/* USB-Uebertragung und Befehle, siehe doku/protokoll.md
+/* USB-Uebertragung und Befehle, siehe docs/protocol.md
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "protokoll.h"
 
@@ -28,8 +29,8 @@ void ir_debug(int stufe, const char *fmt, ...) {
     va_end(a);
 }
 const char *ir_text(ir_status s) {
-    static const char *t[] = { "ok", "USB-Fehler", "Geraet nicht mehr da", "Geraet belegt", "keine Zugriffsrechte",
-                               "unerwartete Antwort", "Meldung vom Geraet", "zu wenig Speicher", "abgebrochen" };
+    static const char *t[] = { "ok", "USB error", "device is gone", "device busy", "access denied",
+                               "unexpected reply", "device reported a condition", "out of memory", "cancelled" };
     return (unsigned)s < sizeof t / sizeof *t ? t[s] : "?";
 }
 
@@ -51,7 +52,7 @@ static ir_status bulk(ir_geraet *g, uint8_t ep, uint8_t *d, uint32_t n, int fris
     while (n) {
         int k = 0, r = libusb_bulk_transfer(g->usb, ep, d, (int)n, &k, (unsigned)frist);
         if (r) {
-            ir_debug(1, "Bulk 0x%02x: %s (%d von %u Byte)", ep, libusb_error_name(r), k, n);
+            ir_debug(1, "Bulk 0x%02x: %s (%d of %u bytes)", ep, libusb_error_name(r), k, n);
             return usb_fehler(r);
         }
         if (k <= 0) return IR_PROTOKOLL;
@@ -69,10 +70,10 @@ static ir_status befehl(ir_geraet *g, uint8_t c[12], uint8_t *aus, uint32_t n_au
     uint8_t st[3];
     ir_status s;
     setze16(c + 1, g->kennung);
-    ir_debug(4, "Befehl %02x Art %02x%02x, %u/%u Byte, %02x", c[0], c[3], c[4], n_aus, n_ein, c[11]);
+    ir_debug(4, "command %02x type %02x%02x, %u/%u bytes, %02x", c[0], c[3], c[4], n_aus, n_ein, c[11]);
     int r = libusb_control_transfer(g->usb, 0x40, 4, 0, 0, c, 12, FRIST_KURZ);
     if (r != 12) {
-        ir_debug(1, "Befehl %02x: %s", c[0], r < 0 ? libusb_error_name(r) : "unvollstaendig");
+        ir_debug(1, "command %02x: %s", c[0], r < 0 ? libusb_error_name(r) : "incomplete");
         s = r < 0 ? usb_fehler(r) : IR_USB;
         goto gestoert;
     }
@@ -80,14 +81,14 @@ static ir_status befehl(ir_geraet *g, uint8_t c[12], uint8_t *aus, uint32_t n_au
     if (n_ein) {
         if ((s = bulk(g, g->ep_ein, ein, n_ein, frist))) goto gestoert;
         if (pruefe && be16(ein) != g->kennung) {
-            ir_debug(1, "Befehl %02x: Antwort beginnt mit %02x%02x statt %04x", c[0], ein[0], ein[1], g->kennung);
+            ir_debug(1, "command %02x: reply starts with %02x%02x instead of %04x", c[0], ein[0], ein[1], g->kennung);
             s = IR_PROTOKOLL;
             goto gestoert;
         }
     }
     if ((s = bulk(g, g->ep_ein, st, 3, frist))) goto gestoert;
     if (be16(st) != g->kennung || (st[2] != 0 && st[2] != 2)) {
-        ir_debug(1, "Befehl %02x: Status %02x %02x %02x", c[0], st[0], st[1], st[2]);
+        ir_debug(1, "command %02x: status %02x %02x %02x", c[0], st[0], st[1], st[2]);
         s = IR_PROTOKOLL;
         goto gestoert;
     }
@@ -126,7 +127,7 @@ static ir_status sense_holen(ir_geraet *g) {
     x->groesse = be32(a + 0x1b);
     x->dri = be16(a + 0x1f);
     x->zeile = be32(a + 0x21);
-    ir_debug(2, "Meldung: Key %x, Code %04x, gueltig %u, Bild %ux%u, %u Byte, DRI %u", x->key, x->code, x->gueltig,
+    ir_debug(2, "sense: key %x, code %04x, valid %u, image %ux%u, %u bytes, DRI %u", x->key, x->code, x->gueltig,
              x->breite, x->hoehe, x->groesse, x->dri);
     return IR_OK;
 }
@@ -147,7 +148,7 @@ ir_status ir_oeffnen(ir_geraet *g, libusb_device *dev, uint16_t kennung, int war
     g->kennung = kennung;
     int r = libusb_open(dev, &g->usb);
     if (r) {
-        ir_debug(1, "oeffnen: %s", libusb_error_name(r));
+        ir_debug(1, "open: %s", libusb_error_name(r));
         g->usb = NULL;
         return usb_fehler(r);
     }
@@ -165,7 +166,7 @@ ir_status ir_oeffnen(ir_geraet *g, libusb_device *dev, uint16_t kennung, int war
     }
     ir_status s = g->ep_ein && g->ep_aus ? ir_uebernehmen(g, warte_ms) : IR_PROTOKOLL;
     if (s) {
-        ir_debug(1, "belegen: %s", ir_text(s));
+        ir_debug(1, "claim: %s", ir_text(s));
         libusb_close(g->usb);
         g->usb = NULL;
     }
@@ -200,7 +201,7 @@ ir_status ir_inquiry(ir_geraet *g, ir_faehigkeiten *f) {
     if (s) return s;
     uint16_t n = be16(a + 3);
     if (a[2] != 2 || n < 0x7e || n > sizeof a) {
-        ir_debug(1, "Inquiry: Version %u, Laenge %u wird nicht unterstuetzt", a[2], n);
+        ir_debug(1, "Inquiry: version %u, length %u is not supported", a[2], n);
         return IR_PROTOKOLL;
     }
     if ((s = inquiry_lesen(g, a, n))) return s;
@@ -220,7 +221,7 @@ ir_status ir_inquiry(ir_geraet *g, ir_faehigkeiten *f) {
     f->dpi_optisch = be16(a + 0x3a);
     f->ultraschall = a[0x4d] && (a[0x59] & 1);
     f->tasten_per_abfrage = a[0x7d] & 0x20;
-    ir_debug(2, "Inquiry: %s / %s / %s, %ux%u, %u dpi, Bildarten %06x, Geraetetyp %04x, Methoden %04x", f->hersteller,
+    ir_debug(2, "Inquiry: %s / %s / %s, %ux%u, %u dpi, image types %06x, device type %04x, methods %04x", f->hersteller,
              f->modell, f->firmware, f->max_breite, f->max_laenge, f->dpi_optisch, bild, be16(a + 0x36), be16(a + 0x38));
     for (unsigned i = 0; i < n; i += 16) {
         char z[64] = "";

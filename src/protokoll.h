@@ -1,5 +1,6 @@
 /* USB-Protokoll des IRIScan Pro 5 (Avision-Baureihe AD215).
- * Beschreibung mit Fundstellen: doku/protokoll.md
+ * Beschreibung mit Fundstellen: docs/protocol.md
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef IRISCAN_PROTOKOLL_H
 #define IRISCAN_PROTOKOLL_H

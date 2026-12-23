@@ -1,4 +1,5 @@
 /* SANE-Schnittstelle von libsane-iriscan
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define sane_init                  sane_iriscan_init
 #define sane_exit                  sane_iriscan_exit
@@ -32,7 +33,7 @@
 #endif
 #define EXPORT __attribute__((visibility("default")))
 #define MM_JE_ZOLL 25.4
-#define LANG_MM    3000.0       /* Obergrenze fuer lange Seiten, siehe doku/protokoll.md */
+#define LANG_MM    3000.0       /* Obergrenze fuer lange Seiten, siehe docs/protocol.md */
 #define WARTE_MS   3000
 
 /* ---- Geraeteliste ---- */
@@ -62,13 +63,13 @@ static bool konfig_datei(const char *ordner, size_t n) {
     if (!n || snprintf(pfad, sizeof pfad, "%.*s/iriscan.conf", (int)n, ordner) >= (int)sizeof pfad) return false;
     FILE *f = fopen(pfad, "r");
     if (!f) return false;
-    ir_debug(2, "Konfiguration: %s", pfad);
+    ir_debug(2, "configuration: %s", pfad);
     while (fgets(z, sizeof z, f)) {
         unsigned v, p, k = KENNUNG_IRIS;
         char *r = strchr(z, '#');
         if (r) *r = 0;
         if (sscanf(z, " usb %x %x %x", &v, &p, &k) >= 2 && v <= 0xffff && p <= 0xffff && k && k <= 0xffff) eintrag(v, p, k);
-        else if (strspn(z, " \t\r\n") != strlen(z)) ir_debug(1, "%s: unverstaendliche Zeile: %s", pfad, z);
+        else if (strspn(z, " \t\r\n") != strlen(z)) ir_debug(1, "%s: cannot parse line: %s", pfad, z);
     }
     fclose(f);
     return true;

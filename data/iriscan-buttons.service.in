@@ -1,9 +1,9 @@
 [Unit]
-Description=Tasten des IRIScan Pro 5
+Description=Buttons of the IRIScan Pro 5
 Documentation=file:@CMAKE_INSTALL_FULL_DOCDIR@/README.md
 
 [Service]
-ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/iriscan-tasten
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/iriscan-buttons
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

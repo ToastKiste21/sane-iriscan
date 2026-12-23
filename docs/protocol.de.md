@@ -1,5 +1,7 @@
 # USB-Protokoll des IRIScan Pro 5
 
+[English](protocol.md) | **Deutsch**
+
 Abgeleitet aus zwei Originaltreibern, ohne Zugriff auf ein echtes Gerät:
 
 | Kürzel | Modul | Herkunft |
@@ -113,7 +115,7 @@ umgesetzt, klare Meldung). Welche Art der Pro 5 meldet, ist offen; Vorgabe im Or
 
 ## Tasten (I `_AVReadPushButton`)
 Beide Wege liefern dieselbe Struktur (bei `A1` ab Byte 4): Zustand (1), Tastenindex (5), Funktionsnummer (1).
-Die Codes der einzelnen Tasten sind **unbekannt**; `iriscan-tasten --anzeigen` gibt sie aus.
+Die Codes der einzelnen Tasten sind **unbekannt**; `iriscan-buttons --show` gibt sie aus.
 
 ## Kalibrierung
 Verlangt das Gerät einen Weißabgleich (`A8/60` Byte 8 ≠ 3), liest der Originaltreiber Rohdaten, mittelt je Pixel ohne das

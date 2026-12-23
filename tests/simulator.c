@@ -1,6 +1,6 @@
 /* Simulierter IRIScan Pro 5: ersetzt libusb-1.0 (LD_PRELOAD oder Bibliothekspfad).
  *
- * Verhalten nach doku/protokoll.md. Dient dazu, den Originaltreiber (AD215-Modul)
+ * Verhalten nach docs/protocol.md. Dient dazu, den Originaltreiber (AD215-Modul)
  * und das eigene Backend gegen dasselbe Geraet laufen zu lassen und ihre
  * Befehlsfolgen zu vergleichen. Ersetzt keinen Test am echten Scanner.
  *
@@ -19,6 +19,7 @@
  *           SIM_NACHLEGEN n = n Blaetter, sobald der Einzug nach einem Blatt als leer gemeldet wurde
  *           SIM_KENNUNG_EGAL 1 = Befehle mit fremder Kennung annehmen, mit eigener antworten
  *           SIM_BELEGT n = die ersten n claim-Aufrufe melden belegt
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <libusb-1.0/libusb.h>
 #include <pthread.h>

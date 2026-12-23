@@ -1,5 +1,6 @@
-/* iriscan-tasten: wartet auf Tastendruecke am Scanner und startet dafuer ein Programm.
+/* iriscan-buttons: wartet auf Tastendruecke am Scanner und startet dafuer ein Programm.
  * Der Dienst belegt das Geraet je Abfrage nur kurz; Scanprogramme warten so lange (siehe WARTE_MS in sane.c).
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../src/protokoll.h"
 
@@ -27,15 +28,15 @@ static void starte(const char *programm, const ir_taste *t) {
     for (int i = 0; i < n; i++) sprintf(taste + 2 * i, "%02x", t->taste[i]);
     for (int i = 0; i < 8; i++) sprintf(roh + 2 * i, "%02x", t->roh[i]);
     snprintf(funktion, sizeof funktion, "%u", t->funktion);
-    fprintf(stderr, "Taste %s, Funktion %s, Zustand %u (roh %s)\n", taste, funktion, t->zustand, roh);
+    fprintf(stderr, "button %s, function %s, state %u (raw %s)\n", taste, funktion, t->zustand, roh);
     if (!programm) return;
-    char *arg[] = { (char *)programm, "--taste", taste, "--funktion", funktion, NULL };
+    char *arg[] = { (char *)programm, "--button", taste, "--function", funktion, NULL };
     pid_t pid;
     int r = posix_spawnp(&pid, programm, NULL, NULL, arg, environ);
     if (r) { fprintf(stderr, "%s: %s\n", programm, strerror(r)); return; }
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
         if (ende) kill(pid, SIGTERM);
-    if (WIFEXITED(st) && WEXITSTATUS(st)) fprintf(stderr, "%s: Rueckgabe %d\n", programm, WEXITSTATUS(st));
+    if (WIFEXITED(st) && WEXITSTATUS(st)) fprintf(stderr, "%s: exit status %d\n", programm, WEXITSTATUS(st));
 }
 
 static bool suchen(libusb_context *c, uint16_t vid, uint16_t pid, uint16_t kennung, ir_geraet *g, ir_faehigkeiten *f) {
@@ -46,7 +47,7 @@ static bool suchen(libusb_context *c, uint16_t vid, uint16_t pid, uint16_t kennu
         struct libusb_device_descriptor d;
         if (libusb_get_device_descriptor(l[i], &d) || d.idVendor != vid || d.idProduct != pid) continue;
         ir_status s = ir_oeffnen(g, l[i], kennung, 0);
-        if (s == IR_RECHTE) fprintf(stderr, "Scanner gefunden, aber keine Zugriffsrechte (udev-Regel geladen?)\n");
+        if (s == IR_RECHTE) fprintf(stderr, "scanner found, but access denied (udev rule loaded?)\n");
         if (s) continue;
         s = ir_inquiry(g, f);
         if (s == IR_PROTOKOLL || s == IR_USB) {
@@ -66,20 +67,20 @@ int main(int argc, char **argv) {
     unsigned vid = IRISCAN_VENDOR, pid = IRISCAN_PRO5, kennung = KENNUNG_IRIS;
     bool einmal = false;
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--anzeigen")) programm = NULL;
-        else if (!strcmp(argv[i], "--einmal")) einmal = true;
-        else if (!strcmp(argv[i], "--programm") && i + 1 < argc) programm = argv[++i];
-        else if (!strcmp(argv[i], "--geraet") && i + 1 < argc && sscanf(argv[i + 1], "%x:%x:%x", &vid, &pid, &kennung) >= 2) i++;
+        if (!strcmp(argv[i], "--show")) programm = NULL;
+        else if (!strcmp(argv[i], "--once")) einmal = true;
+        else if (!strcmp(argv[i], "--command") && i + 1 < argc) programm = argv[++i];
+        else if (!strcmp(argv[i], "--device") && i + 1 < argc && sscanf(argv[i + 1], "%x:%x:%x", &vid, &pid, &kennung) >= 2) i++;
         else {
-            printf("Aufruf: iriscan-tasten [--anzeigen] [--einmal] [--programm PROGRAMM] [--geraet VID:PID[:KENNUNG]]\n"
-                   "  --anzeigen   Tastencodes nur ausgeben, nichts starten\n"
-                   "  --einmal     nach dem ersten Tastendruck beenden\n");
+            printf("Usage: iriscan-buttons [--show] [--once] [--command PROGRAM] [--device VID:PID[:CONTROL_ID]]\n"
+                   "  --show    only print button codes, do not start anything\n"
+                   "  --once    exit after the first button press\n");
             return strcmp(argv[i], "--help") ? 2 : 0;
         }
     }
     libusb_context *c;
     ir_debug_init();
-    if (libusb_init(&c)) { fprintf(stderr, "libusb laesst sich nicht starten\n"); return 1; }
+    if (libusb_init(&c)) { fprintf(stderr, "cannot initialise libusb\n"); return 1; }
     struct sigaction a = { .sa_handler = auf_signal };
     sigaction(SIGINT, &a, NULL);
     sigaction(SIGTERM, &a, NULL);
@@ -88,7 +89,7 @@ int main(int argc, char **argv) {
         ir_geraet g;
         ir_faehigkeiten f;
         if (!suchen(c, (uint16_t)vid, (uint16_t)pid, (uint16_t)kennung, &g, &f)) { schlafe(SUCHE_MS); continue; }
-        fprintf(stderr, "Scanner bereit: %s %s (Tasten per %s)\n", f.hersteller, f.modell, f.tasten_per_abfrage ? "Abfrage" : "Interrupt");
+        fprintf(stderr, "scanner ready: %s %s (buttons via %s)\n", f.hersteller, f.modell, f.tasten_per_abfrage ? "polling" : "interrupt");
         ir_status s = IR_OK;
         bool gehalten = false;
         while (!ende) {
@@ -103,12 +104,12 @@ int main(int argc, char **argv) {
                 starte(programm, &t);
                 if (einmal) ende = 1;
             } else if (t.gedrueckt && !t.zustand) {
-                ir_debug(1, "Meldung ohne Druckzustand: %02x %02x %02x", t.roh[0], t.roh[1], t.roh[6]);
+                ir_debug(1, "report without pressed state: %02x %02x %02x", t.roh[0], t.roh[1], t.roh[6]);
             }
             gehalten = f.tasten_per_abfrage && t.zustand;         /* Abfrage meldet gehaltene Taste mehrfach */
             if (!ende) schlafe(PAUSE_MS);
         }
-        if (s) fprintf(stderr, "Verbindung zum Scanner beendet: %s\n", ir_text(s));
+        if (s) fprintf(stderr, "connection to scanner lost: %s\n", ir_text(s));
         libusb_close(g.usb);
         if (!ende) schlafe(1000);
     }

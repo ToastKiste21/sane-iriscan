@@ -1,5 +1,6 @@
 /* Bilddaten: Der Scanner liefert JPEG-Daten ohne Kopf; Tabellen, Groesse und Restart-Intervall
  * stehen in der Sense-Antwort am Seitenende. libjpeg erzeugt die Tabellen und dekodiert.
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "bild.h"
 #include "protokoll.h"
@@ -63,7 +64,7 @@ static uint32_t dri_suchen(const rohseite *r) {
     if (!marken) return 0;
     uint32_t zeile = r->farbe ? (r->breite + 15) / 16 : (r->breite + 7) / 8;
     if (!r->groesse_bekannt) {                                  /* Seitenlaenge offen: uebliches Intervall annehmen */
-        ir_debug(1, "JPEG: weder Groesse noch Restart-Intervall gemeldet; nehme %u", zeile);
+        ir_debug(1, "JPEG: neither size nor restart interval reported; assuming %u", zeile);
         return zeile;
     }
     uint64_t mcu = (uint64_t)zeile * ((r->hoehe + 7) / 8);
@@ -71,7 +72,7 @@ static uint32_t dri_suchen(const rohseite *r) {
     uint64_t von = (mcu + marken) / (marken + 1), bis = (mcu - 1) / marken;
     uint64_t dri = (von + zeile - 1) / zeile * zeile;           /* ueblich: ganze Blockzeilen */
     if (dri > bis) dri = von;
-    ir_debug(1, "JPEG: kein Restart-Intervall gemeldet, aber %llu Marken; nehme %llu", (unsigned long long)marken, (unsigned long long)dri);
+    ir_debug(1, "JPEG: no restart interval reported but %llu markers found; using %llu", (unsigned long long)marken, (unsigned long long)dri);
     return dri <= 0xffff ? (uint32_t)dri : 0;
 }
 
@@ -312,8 +313,8 @@ static int jpeg_dekodieren(const rohseite *r, skalierer *s) {
         zeile_hinein(s, zeile);
     }
     if (!e.ende) goto ende;                     /* gar keine Bilddaten */
-    if (e.defekt >= 0 && (e.ende < 0 || e.defekt < e.ende)) { ir_debug(0, "Bilddaten beschaedigt oder nicht verstanden; Seite verworfen"); goto ende; }
-    if (e.m.num_warnings && e.ende < 0) ir_debug(0, "JPEG: %ld Warnungen; Schaeden liegen ausserhalb des Bereichs oder am Blattende", e.m.num_warnings);
+    if (e.defekt >= 0 && (e.ende < 0 || e.defekt < e.ende)) { ir_debug(0, "image data damaged or not understood; page discarded"); goto ende; }
+    if (e.m.num_warnings && e.ende < 0) ir_debug(0, "JPEG: %ld warnings; damage is outside the scan area or at the end of the sheet", e.m.num_warnings);
     erg = 0;
 ende:
     jpeg_destroy_decompress(&d);

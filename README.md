@@ -1,64 +1,95 @@
 # sane-iriscan
 
-Inoffizieller Linux-Treiber (SANE-Backend) für den **IRIScan Pro 5**, USB `0a38:0163`, mit Dienst für die Gerätetasten.
+**English** | [Deutsch](README.de.md)
 
-> **Ungetestet an Hardware.** Das Protokoll stammt aus dem Reverse Engineering der Originaltreiber. Geprüft ist es nur gegen
-> einen simulierten Scanner: Dort sendet das Backend dieselben Befehle wie der Originaltreiber. Was am Gerät noch offen ist,
-> steht [unten](#erster-test-am-gerät).
+Unofficial Linux driver (SANE backend) for the **IRIScan Pro 5** document scanner, USB ID `0a38:0163`, with a small daemon for
+the scanner's buttons. IRIS only ships drivers for Windows and macOS.
 
-**Kann:** Farbe, Grau, S/W; 75–600 dpi; Vorder-, Rückseite, Duplex; Stapel; Scanbereich; lange Seiten; Doppeleinzug-Erkennung,
-falls das Gerät sie meldet. **Kann nicht:** Firmware-Updates, Tastenanzeige ändern, OCR.
+> [!WARNING]
+> **Not yet tested on real hardware.** The protocol was reverse engineered from the vendor drivers. So far the backend has only
+> run against a simulated scanner, where it sends the same commands as Avision's Linux driver for this scanner family. If you own the
+> scanner, [your test results](#help-wanted-first-test-on-real-hardware) are very welcome.
 
-## Installieren
-Pakete baut `paket/bauen.sh debian|ubuntu|fedora|opensuse|arch` im Container nach `ausgabe/<Distribution>/<Zeit>/`. Danach zum Beispiel (`ZEIT` = neuester Ordner):
+## Features
+- Colour, gray and black/white, 75–600 dpi
+- Front, back and duplex, automatic document feeder, scan area
+- Long pages, and double feed detection if the scanner reports support for it
+- Button daemon: press a button, get a PDF
+- Standard SANE interface, so programs such as Simple Scan or Skanpage should work (tested with `scanimage` only)
+
+Deliberately left out: firmware updates, writing to the scanner's memory, changing the button display. OCR is a job for other tools.
+
+## Install
+There are no prebuilt packages yet. You need CMake, a C compiler, pkg-config and the development files of SANE, libusb-1.0 and libjpeg.
 ```sh
-sudo apt install ./ausgabe/debian/ZEIT/sane-iriscan_*.deb
-sudo dnf install --nogpgcheck ./ausgabe/fedora/ZEIT/sane-iriscan-*.rpm
-sudo zypper install --allow-unsigned-rpm ./ausgabe/opensuse/ZEIT/sane-iriscan-*.rpm
-sudo pacman -U ausgabe/arch/ZEIT/sane-iriscan-*.pkg.tar.zst
-```
-Andere Distributionen (nötig: CMake, C-Compiler, pkg-config und die Entwicklerpakete zu SANE, libusb-1.0, libjpeg):
-```sh
+# Debian/Ubuntu:  sudo apt install build-essential cmake pkg-config libsane-dev libusb-1.0-0-dev libjpeg-dev sane-utils
+# Fedora:         sudo dnf install gcc cmake sane-backends-devel sane-backends libusb1-devel libjpeg-turbo-devel
+# openSUSE:       sudo zypper install gcc cmake pkgconf sane-backends-devel sane-backends libusb-1_0-devel libjpeg8-devel
+# Arch:           sudo pacman -S --needed base-devel cmake sane libusb libjpeg-turbo
+git clone https://github.com/ToastKiste21/sane-iriscan && cd sane-iriscan
 cmake -B build && cmake --build build && sudo cmake --install build
 ```
-Den Ordner der SANE-Backends findet CMake selbst; sonst `-DSANE_BACKEND_DIR=…`. Das Paket `sane` der Distribution bleibt unverändert.
-
-## Benutzen
-Scanner neu anstecken, dann `scanimage -L` oder ein SANE-Programm wie Simple Scan oder Skanpage.
+To get a real package that your package manager can remove again, let Docker build and check it:
 ```sh
-scanimage --source "ADF Duplex" --mode Color --resolution 300 --format=png --batch=seite%03d.png
+packaging/build.sh debian      # or ubuntu, fedora, opensuse, arch; result in dist/
 ```
-| Option | Bedeutung |
+The packages are unsigned: use `dnf install --nogpgcheck` or `zypper install --allow-unsigned-rpm`. They have been built,
+installed, loaded and removed in containers of Debian stable, Ubuntu 24.04, Fedora, openSUSE Tumbleweed and Arch (x86_64 only).
+
+Your distribution's `sane` package stays untouched. CMake finds the backend folder itself; override it with `-DSANE_BACKEND_DIR=…`.
+
+## Use
+Reconnect the scanner, then:
+```sh
+scanimage -L
+scanimage --source "ADF Duplex" --mode Color --resolution 300 --format=png --batch=page%03d.png
+```
+| Option | Meaning |
 |---|---|
-| `--source` | `ADF Front`, `ADF Back`, `ADF Duplex` |
-| `--center-alignment` | Bereich mittig zum Einzug legen (Standard; gilt, solange der linke Rand 0 ist) |
-| `--long-paper` | Bereiche bis 3 m, höchstens 300 dpi; am Gerät ungeprüft |
-| `--double-feed-detection` | bei zwei Blättern auf einmal anhalten |
+| `--source` | `ADF Front`, `ADF Back` or `ADF Duplex` |
+| `--center-alignment` | centre the scan area on the feeder (default; applies while the left edge is 0) |
+| `--long-paper` | areas up to 3 m, at most 300 dpi |
+| `--double-feed-detection` | stop when two sheets are fed at once |
 
-Fehlersuche: `SANE_DEBUG_IRISCAN=3 scanimage -L` (4 zeigt jeden Befehl). Weitere USB-IDs und Kennungen: `/etc/sane.d/iriscan.conf`.
-
-## Gerätetasten
+### Buttons
 ```sh
-iriscan-tasten --anzeigen                       # Codes der Tasten anzeigen
-mkdir -p ~/.config/iriscan                      # Vorlage: tasten.conf im Doku-Ordner des Pakets
-systemctl --user enable --now iriscan-tasten    # Dienst einschalten
+iriscan-buttons --show                          # print the code of each button you press
+systemctl --user enable --now iriscan-buttons   # start the daemon
 ```
-Ein Tastendruck startet `iriscan-scan`. Es scannt mit dem passenden Profil aus `~/.config/iriscan/tasten.conf` und legt ein PDF ab,
-ohne `img2pdf` Einzelbilder. Ohne Konfiguration: Duplex, Farbe, 300 dpi, Ordner `Scans` unter Dokumente.
+A button press runs `iriscan-scan`, which saves a PDF, or single images if `img2pdf` is missing. Defaults: duplex, colour, 300 dpi, folder
+`Scans` in your documents. To change this per button, copy [`buttons/buttons.conf`](buttons/buttons.conf) to `~/.config/iriscan/buttons.conf`.
 
-## Erster Test am Gerät
-1. `SANE_DEBUG_IRISCAN=3 scanimage -L`, dann eine Seite mit 300 dpi. Zeigt Kennung und Inquiry-Daten.
-2. Duplex: Stimmen Reihenfolge und Zuordnung der Seiten? Danach Stapel, 200 und 600 dpi.
-3. Streifen im Bild oder die Meldung „verlangt eine Kalibrierung“? Der Weißabgleich ist nicht umgesetzt.
-4. `iriscan-tasten --anzeigen` und alle Tasten drücken.
+## Help wanted: first test on real hardware
+Please open an issue with the output of
+```sh
+SANE_DEBUG_IRISCAN=3 scanimage -L
+```
+Please check it first: it can contain device details. These points can only be settled with a scanner:
+1. Does it answer to the control ID `2200` used by IRIS? The backend falls back to `eaa9`.
+2. Do duplex pages arrive in the right order?
+3. Are there streaks, or the message "scanner requests a calibration"? Calibration is not implemented.
+4. Which codes do the buttons send (`iriscan-buttons --show`)?
+5. Do long pages and 200/600 dpi work?
+6. Which USB ID does the "Pro 5 File" variant have (`lsusb`)? A new ID must be added to `/etc/sane.d/iriscan.conf` and to the udev rule.
 
-Offen sind außerdem lange Seiten und die USB-ID der Variante „Pro 5 File“. Hat sie eine andere ID, gehört diese in `iriscan.conf`
-**und** in die udev-Regel.
+## Development
+```sh
+ctest --test-dir build -j2      # needs scanimage and Python with Pillow
+cmake -B build-asan -DSANITIZE=ON
+```
+The tests run the backend against `tests/simulator.c`, a stand-in for libusb with a simulated scanner. The protocol is described in
+[docs/protocol.md](docs/protocol.md), which separates confirmed from assumed facts. Code comments and identifiers are in German; issues
+and pull requests are welcome in English or German.
 
-## Entwickeln
-`ctest --test-dir build` testet gegen `tests/simulator.c` (nötig: `scanimage`, Python mit Pillow); `-DSANITIZE=ON` baut mit ASan/UBSan.
-Für den Vergleich mit dem Originaltreiber (nötig: `bwrap`, `7z`, `bsdtar`), nach dem Bauen in `build`: `re/originale-laden.sh`,
-`re/mitschneiden.sh ORDNER`, dann CMake mit `-DREFERENZ=ORDNER` (vollständiger Pfad) neu aufrufen.
-Protokoll: [doku/protokoll.md](doku/protokoll.md). Originaldateien und Dekompilate gehören nicht ins Repo.
+To repeat the comparison with the vendor driver (needs `bwrap`, `7z`, `bsdtar`): build in `build`, run `re/originale-laden.sh` to download the
+drivers and `re/mitschneiden.sh /full/path/ref` to record them, then run CMake again with `-DREFERENZ=/full/path/ref`.
 
-Lizenz: GPL-2.0-or-later. Kein Produkt von IRIS oder Avision.
+## Origin and licence
+The protocol was worked out by analysing and decompiling the publicly available IRIS and Avision drivers, for interoperability with Linux. This was not a
+clean-room process, but the code was written from scratch: the repository contains no vendor code, binaries or decompiled output. Please do
+not add any.
+
+The project was developed with the help of an AI assistant (Claude).
+
+[GPL-2.0-or-later](LICENSE), without any warranty. Binaries link to libjpeg; this software is based in part on the work of the Independent JPEG Group.
+IRIScan is a trademark of its owner. This project is not affiliated with or endorsed by IRIS, Canon or Avision.

@@ -2,6 +2,7 @@
  * Danach muss die Seite mit SANE_STATUS_CANCELLED enden.  Aufruf (ueber lauf.sh): abbruch SAAT SEKUNDEN
  * abbruch faden:  Abbruch aus einem zweiten Thread zwischen zwei Aufrufen (mit SIM_ENDE_MS)
  * abbruch defekt: nach einer defekten Vorderseite folgt die Vorderseite des naechsten Blatts (mit SIM_DEFEKT)
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <dlfcn.h>
 #include <pthread.h>

@@ -1,4 +1,5 @@
 /* JPEG-Teil: Tabellen fuer das Geraet, Dekodieren, Zuschnitt, Skalierung.
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef IRISCAN_BILD_H
 #define IRISCAN_BILD_H

@@ -1,13 +1,14 @@
-# Baut aus dem Quellarchiv, das paket/bauen.sh anlegt
+# Baut aus dem Quellarchiv, das packaging/build.sh anlegt
 pkgname=sane-iriscan
-pkgver=0.1.1
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="SANE backend for the IRIScan Pro 5 document scanner (unofficial)"
 arch=(x86_64 aarch64)
+url="https://github.com/ToastKiste21/sane-iriscan"
 license=(GPL-2.0-or-later)
 depends=(sane libusb libjpeg-turbo glibc bash)
 makedepends=(cmake)
-optdepends=('img2pdf: PDF-Ausgabe von iriscan-scan' 'libnotify: Benachrichtigungen')
+optdepends=('img2pdf: PDF output of iriscan-scan' 'libnotify: notifications')
 backup=(etc/sane.d/iriscan.conf etc/sane.d/dll.d/iriscan)
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=(SKIP)

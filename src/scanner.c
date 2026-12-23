@@ -1,5 +1,6 @@
 /* Ablauf eines Scans. Die Befehlsfolge entspricht der des Originaltreibers
- * (Vergleich: tests/folge_vergleichen.py).
+ * (Vergleich: tests/matrix.py).
+ * Copyright (C) 2026 ToastKiste21
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "scanner.h"
 
@@ -29,7 +30,7 @@ ir_status scanner_oeffnen(scanner *s, libusb_device *dev, uint16_t kennung, int 
     if (r == IR_USB || r == IR_PROTOKOLL) {
         /* Baugleiche Geraete koennen auf die Kennung der jeweils anderen Marke hoeren. */
         s->g.kennung = kennung == KENNUNG_IRIS ? KENNUNG_AVISION : KENNUNG_IRIS;
-        ir_debug(1, "keine Antwort auf Kennung %04x, versuche %04x", kennung, s->g.kennung);
+        ir_debug(1, "no reply to control ID %04x, trying %04x", kennung, s->g.kennung);
         r = ir_inquiry(&s->g, &s->f);
     }
     if (!r && (!s->f.max_breite || !s->f.max_laenge || (!s->f.farbe && !s->f.grau))) r = IR_PROTOKOLL;
@@ -41,7 +42,7 @@ void scanner_auftrag_ende(scanner *s) {
     ir_status r = IR_OK;
     if (s->offen && s->blatt_laeuft) r = ir_blatt_beenden(&s->g);
     if (s->offen && s->im_auftrag && r != IR_WEG) r = ir_auftrag_beenden(&s->g);
-    if (r) ir_debug(1, "Auftrag beenden: %s", ir_text(r));
+    if (r) ir_debug(1, "end job: %s", ir_text(r));
     s->blatt_laeuft = s->im_auftrag = s->papier_bekannt = false;
 }
 void scanner_schliessen(scanner *s) {
@@ -99,8 +100,8 @@ static ir_status kalibrierung_pruefen(scanner *s) {
     uint8_t k[0x24];
     ir_status r = ir_lesen(&s->g, ART_KALIBRIERINFO, k, sizeof k);
     if (!r && k[8] != 3)
-        ir_debug(0, "Scanner verlangt eine Kalibrierung (Art %u, %u Pixel, %u Zeilen); die ist nicht umgesetzt. "
-                 "Bei Streifen im Bild bitte melden.", k[8], be16(k + 4), k[7]);
+        ir_debug(0, "scanner requests a calibration (type %u, %u pixels, %u lines), which is not implemented. "
+                 "Please report streaks in the image.", k[8], be16(k + 4), k[7]);
     return r;
 }
 
@@ -114,7 +115,7 @@ static ir_status auftrag_beginnen(scanner *s, const auftrag *a) {
     s->im_auftrag = true;
     if ((r = ir_lesen(&s->g, ART_BEREIT, b, 5))) return r;
     if (b[4] != 1) {
-        ir_debug(1, "Scanner nicht bereit (Zustand %u)", b[4]);
+        ir_debug(1, "scanner not ready (state %u)", b[4]);
         s->g.sense = (ir_sense){ .key = 2 };
         return IR_SENSE;
     }
@@ -123,7 +124,7 @@ static ir_status auftrag_beginnen(scanner *s, const auftrag *a) {
     if (a->seiten == SEITE_DUPLEX) {
         if ((r = ir_lesen(&s->g, ART_DUPLEXART, b, 7))) return r;
         s->duplex_art = b[4];
-        ir_debug(2, "Duplex-Uebertragungsart %u", s->duplex_art);
+        ir_debug(2, "duplex transfer mode %u", s->duplex_art);
     }
     if (ist_jpeg(s, a->farbe)) {
         uint8_t q[4 + 128] = { 0, 0, 1, 0x84 };
@@ -186,7 +187,7 @@ static ir_status block_lesen(scanner *s, rohseite *p, blockende *e) {
     p->n += x->gueltig < BLOCK ? x->gueltig : BLOCK;
     if (x->breite && x->hoehe) { p->breite = x->breite; p->hoehe = x->hoehe; p->groesse_bekannt = true; }
     p->dri = x->dri;
-    ir_debug(2, "Seite: %ux%u, %zu Byte", p->breite, p->hoehe, p->n);
+    ir_debug(2, "page: %ux%u, %zu bytes", p->breite, p->hoehe, p->n);
     return IR_OK;
 }
 
@@ -225,7 +226,7 @@ ir_status scanner_blatt(scanner *s, const auftrag *a) {
         if ((r = fenster_senden(s, a)) || (r = gamma_senden(s)) || (r = kalibrierung_pruefen(s))) goto fehler;
     }
     if (a->seiten == SEITE_DUPLEX && s->duplex_art >= 1 && s->duplex_art <= 3) {
-        ir_debug(0, "Duplex-Uebertragungsart %u ist nicht umgesetzt, bitte melden", s->duplex_art);
+        ir_debug(0, "duplex transfer mode %u is not implemented, please report this", s->duplex_art);
         r = IR_PROTOKOLL;
         goto fehler;
     }
@@ -256,7 +257,7 @@ ir_status scanner_blatt(scanner *s, const auftrag *a) {
 
 fehler:;
     ir_sense merken = s->g.sense;
-    ir_debug(r == IR_SENSE && merken.code == SENSE_LEER ? 2 : 1, "Blatt: %s, Code %04x", ir_text(r), merken.code);
+    ir_debug(r == IR_SENSE && merken.code == SENSE_LEER ? 2 : 1, "sheet: %s, code %04x", ir_text(r), merken.code);
     if (r == IR_WEG) s->im_auftrag = s->blatt_laeuft = false;
     scanner_auftrag_ende(s);
     s->g.sense = merken;

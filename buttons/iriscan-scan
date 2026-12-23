@@ -1,20 +1,21 @@
 #!/bin/bash
-# iriscan-scan: scannt den Stapel mit einem Profil aus tasten.conf und legt ein PDF ab.
+# iriscan-scan: scannt den Stapel mit einem Profil aus buttons.conf und legt ein PDF ab.
+# Copyright (C) 2026 ToastKiste21
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -u
 taste="" funktion="" profil=""
-konfig="${XDG_CONFIG_HOME:-$HOME/.config}/iriscan/tasten.conf"
-aufruf() { echo "Aufruf: iriscan-scan [--profil NAME] [--taste CODE] [--funktion NR] [--konfig DATEI]"; }
+konfig="${XDG_CONFIG_HOME:-$HOME/.config}/iriscan/buttons.conf"
+aufruf() { echo "Usage: iriscan-scan [--profile NAME] [--button CODE] [--function NO] [--config FILE]"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --help) aufruf; exit 0 ;;
-    --taste|--funktion|--profil|--konfig) [ $# -ge 2 ] || { echo "$1 braucht einen Wert" >&2; aufruf >&2; exit 2; } ;;
+    --button|--function|--profile|--config) [ $# -ge 2 ] || { echo "$1 needs a value" >&2; aufruf >&2; exit 2; } ;;
   esac
   case "$1" in
-    --taste) taste="$2"; shift 2 ;;
-    --funktion) funktion="$2"; shift 2 ;;
-    --profil) profil="$2"; shift 2 ;;
-    --konfig) konfig="$2"; shift 2 ;;
+    --button) taste="$2"; shift 2 ;;
+    --function) funktion="$2"; shift 2 ;;
+    --profile) profil="$2"; shift 2 ;;
+    --config) konfig="$2"; shift 2 ;;
     *) aufruf >&2; exit 2 ;;
   esac
 done
@@ -25,8 +26,8 @@ melde() {
   return 0
 }
 
-declare -A w=([modus]=Color [dpi]=300 [quelle]="ADF Duplex" [ordner]="" [format]=pdf [bild]="" [breite]=210 [hoehe]=297
-              [doppeleinzug]=nein [befehl]="" [geraet]="")
+declare -A w=([mode]=Color [resolution]=300 [source]="ADF Duplex" [folder]="" [format]=pdf [image]="" [width]=210 [height]=297
+              [double-feed-detection]=no [command]="" [device]="")
 # Uebernimmt die Werte eines Abschnitts; Rueckgabe 1, wenn es ihn nicht gibt
 abschnitt() {
   local z name="" da=1 k v
@@ -38,20 +39,20 @@ abschnitt() {
       '['*']') name="${z:1:-1}"; [ "$name" = "$1" ] && da=0 ;;
       *=*) [ "$name" = "$1" ] || continue
            k="${z%%=*}"; v="${z#*=}"; k="${k%"${k##*[![:space:]]}"}"; v="${v#"${v%%[![:space:]]*}"}"
-           if [ -n "$k" ] && [ -n "${w[$k]+da}" ]; then w[$k]="$v"; else echo "$konfig: unbekannter Eintrag '$k'" >&2; fi ;;
+           if [ -n "$k" ] && [ -n "${w[$k]+da}" ]; then w[$k]="$v"; else echo "$konfig: unknown setting '$k'" >&2; fi ;;
     esac
   done < "$konfig"
   return $da
 }
-abschnitt standard
+abschnitt default
 if [ -n "$profil" ]; then
-  abschnitt "$profil" || { melde "Profil '$profil' fehlt in $konfig"; exit 2; }
+  abschnitt "$profil" || { melde "Profile '$profil' not found in $konfig"; exit 2; }
 elif [ -n "$taste$funktion" ]; then
-  abschnitt "taste $taste funktion $funktion" || abschnitt "taste $taste" || abschnitt "funktion $funktion" ||
-    echo "Kein eigener Abschnitt fuer Taste $taste, Funktion $funktion; nehme [standard]" >&2
+  abschnitt "button $taste function $funktion" || abschnitt "button $taste" || abschnitt "function $funktion" ||
+    echo "No section for button $taste, function $funktion; using [default]" >&2
 fi
 
-ordner="${w[ordner]}"
+ordner="${w[folder]}"
 if [ -z "$ordner" ]; then
   ordner="$(xdg-user-dir DOCUMENTS 2>/dev/null || true)"
   { [ -n "$ordner" ] && [ "$ordner" != "$HOME" ]; } || ordner="$HOME"
@@ -59,21 +60,21 @@ if [ -z "$ordner" ]; then
 fi
 # shellcheck disable=SC2088
 case "$ordner" in "~/"*) ordner="$HOME/${ordner:2}" ;; esac
-mkdir -p "$ordner" || { melde "Ordner $ordner laesst sich nicht anlegen"; exit 1; }
+mkdir -p "$ordner" || { melde "Cannot create folder $ordner"; exit 1; }
 
-bild="${w[bild]}"
-[ -n "$bild" ] || { [ "${w[modus]}" = Lineart ] && bild=png || bild=jpeg; }
+bild="${w[image]}"
+[ -n "$bild" ] || { [ "${w[mode]}" = Lineart ] && bild=png || bild=jpeg; }
 tmp="$(mktemp -d "$ordner/.iriscan-XXXXXX")" || exit 1
 trap 'rm -rf -- "${tmp:?}"' EXIT
 trap 'exit 130' INT TERM
 
-if [ -z "${w[geraet]}" ]; then
-  w[geraet]="$(scanimage -f '%d%n' 2>/dev/null | grep -m1 '^iriscan:')"
-  [ -n "${w[geraet]}" ] || { melde "Kein Scanner gefunden"; exit 1; }
+if [ -z "${w[device]}" ]; then
+  w[device]="$(scanimage -f '%d%n' 2>/dev/null | grep -m1 '^iriscan:')"
+  [ -n "${w[device]}" ] || { melde "No scanner found"; exit 1; }
 fi
-arg=(-d "${w[geraet]}" --format="$bild" --batch="$tmp/%04d.$bild" --mode "${w[modus]}" --resolution "${w[dpi]}"
-     --source "${w[quelle]}" -x "${w[breite]}" -y "${w[hoehe]}")
-[ "${w[doppeleinzug]}" = ja ] && arg+=(--double-feed-detection=yes)
+arg=(-d "${w[device]}" --format="$bild" --batch="$tmp/%04d.$bild" --mode "${w[mode]}" --resolution "${w[resolution]}"
+     --source "${w[source]}" -x "${w[width]}" -y "${w[height]}")
+[ "${w[double-feed-detection]}" = yes ] && arg+=(--double-feed-detection=yes)
 scanimage "${arg[@]}" 2> "$tmp/meldungen"
 rc=$?
 shopt -s nullglob
@@ -82,18 +83,18 @@ seiten=("$tmp"/*."$bild")
 ursache="$(grep '^scanimage: ' "$tmp/meldungen" | tail -n1)"; ursache="${ursache#scanimage: }"
 [ -n "$ursache" ] || ursache="$(tail -n1 "$tmp/meldungen")"
 if [ ${#seiten[@]} -eq 0 ]; then
-  if grep -qi "out of documents" "$tmp/meldungen"; then melde "Kein Papier im Einzug"
-  else melde "Scan fehlgeschlagen: $ursache"; fi
+  if grep -qi "out of documents" "$tmp/meldungen"; then melde "No paper in the feeder"
+  else melde "Scan failed: $ursache"; fi
   exit 1
 fi
 warnung=""
 # 7 = SANE_STATUS_NO_DOCS: normales Ende eines Stapels
-[ $rc -eq 0 ] || [ $rc -eq 7 ] || warnung=" Unvollstaendig: $ursache"
+[ $rc -eq 0 ] || [ $rc -eq 7 ] || warnung=" Incomplete: $ursache"
 
 # Lassen sich die Seiten nicht ablegen, bleibt der Zwischenordner mit den Scans stehen
 nicht_abgelegt() {
   trap - EXIT
-  melde "Speichern fehlgeschlagen. Die ${#seiten[@]} Seiten liegen noch in $tmp"
+  melde "Saving failed. The ${#seiten[@]} pages are still in $tmp"
   exit 1
 }
 name="Scan_$(date +%Y-%m-%d_%H-%M-%S)"; ziel="$ordner/$name"; n=1
@@ -102,11 +103,11 @@ if [ "${w[format]}" = pdf ] && command -v img2pdf >/dev/null && img2pdf --output
   ziel="$ziel.pdf"
   mv -n -- "$tmp/fertig.pdf" "$ziel" && [ -s "$ziel" ] && [ ! -e "$tmp/fertig.pdf" ] || nicht_abgelegt
 else
-  [ "${w[format]}" = pdf ] && warnung+=" Kein PDF (img2pdf fehlt oder scheitert), Einzelbilder behalten."
+  [ "${w[format]}" = pdf ] && warnung+=" No PDF (img2pdf missing or failed), kept single images."
   mkdir "$ziel" && mv -n -- "${seiten[@]}" "$ziel/" || nicht_abgelegt
   for s in "${seiten[@]}"; do [ ! -e "$s" ] || nicht_abgelegt; done
 fi
-melde "${#seiten[@]} Seite(n) gespeichert: $ziel$warnung"
+melde "${#seiten[@]} page(s) saved: $ziel$warnung"
 echo "$ziel"
-[ -z "${w[befehl]}" ] || IRISCAN_DATEI="$ziel" sh -c "${w[befehl]}"
+[ -z "${w[command]}" ] || IRISCAN_FILE="$ziel" sh -c "${w[command]}"
 [ $rc -eq 0 ] || [ $rc -eq 7 ]

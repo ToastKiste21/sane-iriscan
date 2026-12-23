@@ -1,2 +1,2 @@
-# IRIScan Pro 5: Zugriff fuer den angemeldeten Benutzer
+# IRIScan Pro 5: access for the logged-in user
 ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0a38", ATTR{idProduct}=="0163", ENV{libsane_matched}="yes", TAG+="uaccess"

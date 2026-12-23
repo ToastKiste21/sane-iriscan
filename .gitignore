@@ -1,5 +1,6 @@
 re/original/
 re/arbeit/
 build*/
+dist/
 ausgabe/
 __pycache__/
