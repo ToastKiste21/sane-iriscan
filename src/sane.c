@@ -119,6 +119,7 @@ typedef struct {
     SANE_Range x, y;
     bool laeuft;                         /* zwischen sane_start und Seitenende/Abbruch */
     atomic_bool belegt;                  /* ein Aufruf arbeitet gerade mit Puffern und Geraet */
+    atomic_bool bricht_ab;               /* sane_cancel raeumt gerade selbst auf */
     bool hinten_wartet;                  /* Rueckseite liegt noch bereit */
     auftrag blatt;                       /* Einstellungen, mit denen das Blatt gescannt wurde */
     bild b;
@@ -436,6 +437,12 @@ static void aufraeumen(griff *h) {
     for (int i = 0; i < 2; i++) rohseite_leeren(&h->s.seite[i]);
     atomic_store(&h->s.abbruch, false);
 }
+/* Geraet fuer einen Aufruf belegen. Raeumt gerade ein sane_cancel auf, gilt der Aufruf als abgebrochen. */
+static SANE_Status betreten(griff *h) {
+    if (!atomic_exchange(&h->belegt, true)) return SANE_STATUS_GOOD;
+    if (atomic_load(&h->s.abbruch) || atomic_load(&h->bricht_ab)) return SANE_STATUS_CANCELLED;
+    return atomic_exchange(&h->belegt, true) ? SANE_STATUS_DEVICE_BUSY : SANE_STATUS_GOOD;   /* eben erst fertig geworden */
+}
 static SANE_Status verlassen(griff *h, SANE_Status r) {
     for (;;) {
         if (atomic_load(&h->s.abbruch)) { aufraeumen(h); r = SANE_STATUS_CANCELLED; }
@@ -464,6 +471,11 @@ static SANE_Status seite_holen(griff *h) {
     }
     int r = bild_umwandeln(&h->s.seite[seite], &bw, &h->b);
     rohseite_leeren(&h->s.seite[seite]);
+    if (r) {
+        /* Auch die Rueckseite verwerfen, sonst kaeme sie beim naechsten sane_start als neue Seite */
+        h->hinten_wartet = false;
+        rohseite_leeren(&h->s.seite[1]);
+    }
     if (r) return r == -2 ? SANE_STATUS_NO_MEM : SANE_STATUS_IO_ERROR;
     h->gelesen = 0;
     h->laeuft = true;
@@ -473,7 +485,8 @@ static SANE_Status seite_holen(griff *h) {
 EXPORT SANE_Status sane_start(SANE_Handle p) {
     griff *h = p;
     if (!h) return SANE_STATUS_INVAL;
-    if (atomic_exchange(&h->belegt, true)) return SANE_STATUS_DEVICE_BUSY;
+    SANE_Status r = betreten(h);
+    if (r) return r;
     return verlassen(h, seite_holen(h));
 }
 
@@ -492,8 +505,9 @@ EXPORT SANE_Status sane_read(SANE_Handle p, SANE_Byte *ziel, SANE_Int max, SANE_
     griff *h = p;
     if (n) *n = 0;
     if (!h || !n || !ziel || max < 0) return SANE_STATUS_INVAL;
-    if (atomic_exchange(&h->belegt, true)) return SANE_STATUS_DEVICE_BUSY;
-    SANE_Status r = verlassen(h, stueck_lesen(h, ziel, max, n));
+    SANE_Status r = betreten(h);
+    if (r) return r;
+    r = verlassen(h, stueck_lesen(h, ziel, max, n));
     if (r) *n = 0;
     return r;
 }
@@ -502,7 +516,10 @@ EXPORT void sane_cancel(SANE_Handle p) {
     griff *h = p;
     if (!h) return;
     atomic_store(&h->s.abbruch, true);
-    if (!atomic_exchange(&h->belegt, true)) verlassen(h, SANE_STATUS_CANCELLED);
+    if (atomic_exchange(&h->belegt, true)) return;
+    atomic_store(&h->bricht_ab, true);
+    verlassen(h, SANE_STATUS_CANCELLED);
+    atomic_store(&h->bricht_ab, false);
 }
 
 EXPORT SANE_Status sane_set_io_mode(SANE_Handle p, SANE_Bool nicht_blockierend) {

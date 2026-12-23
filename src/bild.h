@@ -14,6 +14,7 @@ typedef struct {               /* Rohseite, wie sie vom Geraet kommt */
     size_t   n, platz;
     uint32_t breite, hoehe;    /* Pixel, Zeilen in Geraeteaufloesung */
     uint32_t dri;
+    bool     groesse_bekannt;  /* sonst sind breite/hoehe das Fenster; das Papier endet mit den Daten */
     bool     farbe, jpeg;
     uint8_t  quant[128];
 } rohseite;

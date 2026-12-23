@@ -10,12 +10,12 @@ Inoffizieller Linux-Treiber (SANE-Backend) für den **IRIScan Pro 5**, USB `0a38
 falls das Gerät sie meldet. **Kann nicht:** Firmware-Updates, Tastenanzeige ändern, OCR.
 
 ## Installieren
-Pakete baut `paket/bauen.sh debian|ubuntu|fedora|opensuse|arch` im Container nach `ausgabe/<Distribution>/<Zeit>/`. Danach zum Beispiel:
+Pakete baut `paket/bauen.sh debian|ubuntu|fedora|opensuse|arch` im Container nach `ausgabe/<Distribution>/<Zeit>/`. Danach zum Beispiel (`ZEIT` = neuester Ordner):
 ```sh
-sudo apt install ./ausgabe/debian/*/sane-iriscan_*.deb
-sudo dnf install --nogpgcheck ./ausgabe/fedora/*/sane-iriscan-*.rpm
-sudo zypper install --allow-unsigned-rpm ./ausgabe/opensuse/*/sane-iriscan-*.rpm
-sudo pacman -U ausgabe/arch/*/sane-iriscan-*.pkg.tar.zst
+sudo apt install ./ausgabe/debian/ZEIT/sane-iriscan_*.deb
+sudo dnf install --nogpgcheck ./ausgabe/fedora/ZEIT/sane-iriscan-*.rpm
+sudo zypper install --allow-unsigned-rpm ./ausgabe/opensuse/ZEIT/sane-iriscan-*.rpm
+sudo pacman -U ausgabe/arch/ZEIT/sane-iriscan-*.pkg.tar.zst
 ```
 Andere Distributionen (nötig: CMake, C-Compiler, pkg-config und die Entwicklerpakete zu SANE, libusb-1.0, libjpeg):
 ```sh

@@ -99,6 +99,9 @@ bei `30` auf eine Tabelle), ist **vermutet**.
 JPEG-Entropiedaten **ohne Kopf**, Standard-Huffman-Tabellen, Farbe YCbCr mit 2×1-Unterabtastung (Code, `JDT`-Klasse). Maße und
 Restart-Intervall stehen erst in der Meldung am Seitenende; deshalb wird die Seite gesammelt und danach dekodiert.
 
+Meldet das Gerät keine Größe, gilt das Ende der Daten als Papierende. Beschädigte Daten im angeforderten Bereich führen zum
+Fehler. **Grenze:** Nutzt das Gerät keine Restart-Marken (Intervall 0), erkennt libjpeg manche Schäden nicht.
+
 Reihenfolge bei Duplex, Antwort `B2` Byte 4 (Code):
 `0`/`7` Blöcke abwechselnd vorn/hinten; `4`–`6` erst ganz vorn, dann ganz hinten; `1`–`3` zeilenweise verschränkt (nicht
 umgesetzt, klare Meldung). Welche Art der Pro 5 meldet, ist offen; Vorgabe im Originalmodul ist 7.

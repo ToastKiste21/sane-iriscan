@@ -1,6 +1,6 @@
 # Baut aus dem Quellarchiv, das paket/bauen.sh anlegt
 pkgname=sane-iriscan
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="SANE backend for the IRIScan Pro 5 document scanner (unofficial)"
 arch=(x86_64 aarch64)

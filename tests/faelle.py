@@ -38,11 +38,12 @@ def groesse(b, h):
         k = open(f"{d}/1.pnm", "rb").read(60).split(b"\n"); k = [z for z in k if not z.startswith(b"#")]
         g = tuple(map(int, k[1].split())); return None if abs(g[0] - b) < 2 and abs(g[1] - h) < 3 else f"Groesse {g} statt {(b, h)}"
     return p
-def rahmen(s):   # Einzelbild; prueft, ob es dem Testbild entspricht
+def rahmen(oben=0, hoehe=297):   # entspricht das Bild dem Ausschnitt (mm) des Testbilds?
     def p(d, log):
         i = Image.open(f"{d}/1.pnm"); b, h = i.size
+        if abs(h - hoehe / 25.4 * 150) > 3: return f"Hoehe {h} statt {hoehe / 25.4 * 150:.0f}"
         for x, y in ((.2, .3), (.5, .5), (.8, .95)):
-            gx = (4.728 + x * 210) / 219.456; c = (gx * 255, y * 255, 40); ist = i.getpixel((int(x * (b - 1)), int(y * (h - 1))))
+            c = ((4.728 + x * 210) / 219.456 * 255, (oben + y * hoehe) / 297 * 255, 40); ist = i.getpixel((int(x * (b - 1)), int(y * (h - 1))))
             if any(abs(a - e) > 14 for a, e in zip(ist, c)): return f"Bild falsch bei {x},{y}: {ist} statt {c}"
     return p
 def weiss(d, log):
@@ -89,6 +90,15 @@ def tasten(name, sim, soll):
         if "1 Seite(n)" not in r.stderr: f.append("Profil der Taste nicht angewendet")
         if glob.glob(f"{d}/aus/.iriscan-*"): f.append("Zwischendateien uebrig")
         if re.search("Sanitizer|runtime error", r.stderr): f.append("Sanitizer meldet einen Fehler")
+        return name, f, (r.stdout + r.stderr)[-2500:]
+    finally: shutil.rmtree(d)
+
+def programm(name, art, sim):
+    d = tempfile.mkdtemp(prefix="iriscan-"); open(f"{d}/usb.log", "w").close()
+    try:
+        r = subprocess.run([f"{hier}/lauf.sh", art], env=umgebung(d, {"SIM_BLAETTER": "9"} | sim) | {"PROG": f"{bau}/abbruch"}, capture_output=True, text=True, timeout=30)
+        f = [f"Rueckgabe {r.returncode}"] if r.returncode else []
+        if not ende(open(f"{d}/usb.log").read()): f.append("Blatt/Auftrag nicht beendet")
         return name, f, (r.stdout + r.stderr)[-2500:]
     finally: shutil.rmtree(d)
 
@@ -151,10 +161,22 @@ F = [
  (scan, "lange Seite", {"SIM_LAENGE": "9000"}, ["--long-paper=yes", "-y", "700"], 0, 1, "", True, groesse(1240, 4134)),
  (scan, "Papier nachgelegt", {"SIM_NACHLEGEN": "1"}, [], 0, 2),
  (scan, "Kennung Avision, Antwort trotzdem", {"SIM_KENNUNG": "eaa9", "SIM_KENNUNG_EGAL": "1"}, [], 0, 1, "versuche eaa9"),
- (scan, "DRI nicht gemeldet", {"SIM_DRI_FEHLT": "1"}, [], 0, 1, "", True, rahmen(0)),
- (scan, "DRI nicht gemeldet, zwei Zeilen", {"SIM_DRI_FEHLT": "1", "SIM_DRI": "324"}, [], 0, 1, "", True, rahmen(0)),
+ (scan, "DRI nicht gemeldet", {"SIM_DRI_FEHLT": "1"}, [], 0, 1, "", True, rahmen()),
+ (scan, "DRI nicht gemeldet, zwei Zeilen", {"SIM_DRI_FEHLT": "1", "SIM_DRI": "324"}, [], 0, 1, "", True, rahmen()),
  (scan, "DRI falsch gemeldet", {"SIM_DRI_FALSCH": "50"}, [], 9, 0, "beschaedigt"),
  (scan, "Bereich unterhalb des Blatts", {"SIM_LAENGE": "1000", "SIM_BLAETTER": "2"}, ["-t", "100", "-y", "50"], 0, 2, "", True, weiss),
+ (scan, "Groesse fehlt", {"SIM_GROESSE_FEHLT": "1"}, [], 0, 1, "", True, rahmen()),
+ (scan, "Groesse fehlt, Rohdaten", {"SIM_GROESSE_FEHLT": "1", "SIM_KEIN_JPEG": "1"}, [], 0, 1, "", True, rahmen()),
+ (scan, "Groesse und DRI fehlen", {"SIM_GROESSE_FEHLT": "1", "SIM_DRI_FEHLT": "1"}, [], 0, 1, "", True, rahmen()),
+ (scan, "Groesse fehlt, DRI 0", {"SIM_GROESSE_FEHLT": "1", "SIM_DRI": "0"}, [], 0, 1, "", True, rahmen()),
+ (scan, "Groesse fehlt, kurzes Blatt", {"SIM_GROESSE_FEHLT": "1", "SIM_LAENGE": "1500"}, [], 0, 1, "", True, groesse(1240, 752)),
+ (scan, "Groesse fehlt, unterhalb des Blatts", {"SIM_GROESSE_FEHLT": "1", "SIM_LAENGE": "1000"}, ["-t", "100", "-y", "50"], 0, 1, "", True, weiss),
+ (scan, "Groesse fehlt, Schaden mittendrin", {"SIM_GROESSE_FEHLT": "1", "SIM_DEFEKT": "50"}, [], 9, 0, "beschaedigt"),
+ (scan, "Schaden im Bereich", {"SIM_DEFEKT": "50"}, [], 9, 0, "beschaedigt"),
+ (scan, "Schaden unterhalb des Bereichs", {"SIM_DEFEKT": "80"}, ["-y", "100"], 0, 1, "", True, rahmen(0, 100)),
+ (scan, "Schaden oberhalb des Bereichs", {"SIM_DEFEKT": "10"}, ["-t", "150", "-y", "100"], 0, 1, "", True, rahmen(150, 100)),
+ (programm, "Abbruch aus zweitem Thread", "faden", {"SIM_ENDE_MS": "400"}),
+ (programm, "nach defekter Vorderseite", "defekt", {"SIM_DEFEKT": "50"}),
  (signale, "Abbruch per Signal A", "1"),
  (signale, "Abbruch per Signal B", "2"),
  (skript, "Skript: Ordner nicht anlegbar", 1, "Seiten liegen noch in", {}, [], "", {"mkdir": 'case "$1" in -p) exec /usr/bin/mkdir "$@";; esac; exit 1'}, True),

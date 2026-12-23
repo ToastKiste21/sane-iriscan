@@ -13,6 +13,9 @@
  *           SIM_DUPLEX Uebertragungsart 7 (Standard), 0 oder 6
  *           SIM_INQUIRY Inquiry-Bytes ueberschreiben, z. B. 5c=ff,58=20
  *           SIM_DRI_FALSCH n = falsches Restart-Intervall melden
+ *           SIM_GROESSE_FEHLT 1 = Seitenende ohne Breite und Hoehe melden
+ *           SIM_DEFEKT p = 300 Byte der ersten Vorderseite bei p Prozent der Daten zerstoeren
+ *           SIM_ENDE_MS n = Blatt-/Auftragsende dauert n Millisekunden
  *           SIM_NACHLEGEN n = n Blaetter, sobald der Einzug nach einem Blatt als leer gemeldet wurde
  *           SIM_KENNUNG_EGAL 1 = Befehle mit fremder Kennung annehmen, mit eigener antworten
  *           SIM_BELEGT n = die ersten n claim-Aufrufe melden belegt
@@ -154,6 +157,10 @@ static void erzeuge(int i, int hinten) {
         }
     }
     seite[i].b = b; seite[i].h = h; seite[i].pos = 0; seite[i].fertig = 0;
+    if (getenv("SIM_DEFEKT") && i == 0 && blatt_nr == 1) {
+        size_t p = seite[i].n / 100 * atoi(getenv("SIM_DEFEKT")); uint32_t w = 12345;
+        for (size_t k = p; k < p + 300 && k < seite[i].n; k++) { w = w * 1103515245u + 12345u; seite[i].d[k] = (w >> 16) % 255; }
+    }
 }
 static void seiten_weg(void) { for (int i = 0; i < 2; i++) { free(seite[i].d); memset(&seite[i], 0, sizeof seite[i]); } seite_aktiv = 0; }
 
@@ -174,6 +181,7 @@ static void lies(uint32_t len) {
             int modus6 = n_seiten == 2 && atoi(env("SIM_DUPLEX", "7")) == 6;
             setze_sense(0, modus6 && s == 0 ? 0x8022 : 0x8004); sense.gueltig = nimm; sense.breite = seite[s].b; sense.hoehe = seite[s].h;
             sense.groesse = seite[s].n; sense.dri = seite[s].dri; sense.zeile = g32(fenster + 0x23); seite[s].fertig = 1;
+            if (getenv("SIM_GROESSE_FEHLT")) sense.breite = sense.hoehe = 0;
             sense.modus = fenster[0x2d] ? (fenster[0x28] | fenster[0x29] | fenster[0x2a] ? 0x4000004 : 4) : 0;
         }
         /* Modus 7/0: Bloecke abwechselnd vorn/hinten; Modus 6: erst ganz vorn, dann ganz hinten */
@@ -294,7 +302,7 @@ int libusb_control_transfer(libusb_device_handle *h, uint8_t rt, uint8_t rq, uin
             phase = cdb[9] == 2 ? DATEN_AUS : DATEN_EIN; break;
         case 0xE4: case 0xAA: phase = DATEN_AUS; break;
         case 0xE6: belege(cdb[11]); phase = STATUS; break;
-        case 0xE7: if (cdb[11] == 2) im_auftrag = 0; seiten_weg(); phase = STATUS; break;
+        case 0xE7: usleep(atoi(env("SIM_ENDE_MS", "0")) * 1000); if (cdb[11] == 2) im_auftrag = 0; seiten_weg(); phase = STATUS; break;
         case 0xA8: lies(len); phase = antwort_len ? DATEN_EIN : STATUS; break;
         default: setze_sense(5, 0x2000); phase = STATUS;
         }

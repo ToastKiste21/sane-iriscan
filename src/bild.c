@@ -12,7 +12,12 @@
 #include <jpeglib.h>
 #include <jerror.h>
 
-typedef struct { struct jpeg_error_mgr m; jmp_buf raus; bool defekt; } fehler;
+typedef struct { struct jpeg_error_mgr m; jmp_buf raus;
+    bool   groesse_bekannt;
+    double von, bis;             /* angeforderte Zeilen */
+    long   nachwirkung;          /* so viele Zeilen stoert ein Schaden; -1 = bis zum Seitenende */
+    long   defekt, ende;         /* erste Zeile mit Schaden / nach dem Datenende; -1 = keine */
+} fehler;
 
 static void fehler_raus(j_common_ptr c) {
     char t[JMSG_LENGTH_MAX];
@@ -26,8 +31,9 @@ static void fehler_still(j_common_ptr c) {
     ir_debug(2, "JPEG: %s", t);
 }
 
-/* libjpeg fuellt beschaedigte Stellen grau und warnt nur. Schaeden in den letzten Zeilen duldet der Treiber
- * (Blattende), alles davor macht die Seite unbrauchbar. */
+/* libjpeg fuellt beschaedigte Stellen grau und warnt nur. Unbrauchbar ist die Seite, wenn ein Schaden in den
+ * angeforderten Bereich reicht. Die letzten 5 % duldet der Treiber (Blattende). Hat das Geraet keine Groesse
+ * gemeldet, ist das Ende der Daten kein Schaden, sondern das Papierende. */
 static void warnung(j_common_ptr c, int stufe) {
     if (stufe >= 0) return;
     c->err->num_warnings++;
@@ -35,8 +41,18 @@ static void warnung(j_common_ptr c, int stufe) {
     j_decompress_ptr d = (j_decompress_ptr)c;
     switch (c->err->msg_code) {
     case JWRN_HIT_MARKER: case JWRN_HUFF_BAD_CODE: case JWRN_JPEG_EOF: case JWRN_MUST_RESYNC:
-        if (d->output_scanline < d->output_height - d->output_height / 20) ((fehler *)c->err)->defekt = true;
+        break;
+    default: return;
     }
+    fehler *e = (fehler *)c->err;
+    long z = (long)d->output_scanline;
+    if (!e->groesse_bekannt && d->unread_marker == JPEG_EOI) {
+        if (e->ende < 0) e->ende = z;
+        return;
+    }
+    if (e->groesse_bekannt && d->output_scanline >= d->output_height - d->output_height / 20) return;
+    if (z >= e->bis || (e->nachwirkung >= 0 && z + e->nachwirkung <= e->von)) return;
+    if (e->defekt < 0) e->defekt = z;
 }
 
 /* Restart-Intervall aus den Marken in den Daten bestimmen, wenn das Geraet keines meldet; 0 = keine Marken */
@@ -46,6 +62,10 @@ static uint32_t dri_suchen(const rohseite *r) {
         if (r->daten[i] == 0xFF && r->daten[i + 1] >= 0xD0 && r->daten[i + 1] <= 0xD7) marken++;
     if (!marken) return 0;
     uint32_t zeile = r->farbe ? (r->breite + 15) / 16 : (r->breite + 7) / 8;
+    if (!r->groesse_bekannt) {                                  /* Seitenlaenge offen: uebliches Intervall annehmen */
+        ir_debug(1, "JPEG: weder Groesse noch Restart-Intervall gemeldet; nehme %u", zeile);
+        return zeile;
+    }
     uint64_t mcu = (uint64_t)zeile * ((r->hoehe + 7) / 8);
     /* marken + 1 Abschnitte: kleinstes und groesstes moegliches Intervall */
     uint64_t von = (mcu + marken) / (marken + 1), bis = (mcu - 1) / marken;
@@ -129,8 +149,7 @@ static int tabellen(const rohseite *r, uint8_t **aus, unsigned long *n) {
     return 0;
 }
 
-static size_t bildkopf(const rohseite *r, uint8_t *p) {
-    uint32_t dri = r->dri ? r->dri : dri_suchen(r);
+static size_t bildkopf(const rohseite *r, uint32_t dri, uint8_t *p) {
     uint8_t *a = p;
     int nk = r->farbe ? 3 : 1;
     *p++ = 0xFF; *p++ = 0xD8;
@@ -258,7 +277,11 @@ static int jpeg_dekodieren(const rohseite *r, skalierer *s) {
     e.m.error_exit = fehler_raus;
     e.m.output_message = fehler_still;
     e.m.emit_message = warnung;
-    e.defekt = false;
+    e.defekt = e.ende = -1;
+    e.nachwirkung = -1;
+    e.groesse_bekannt = r->groesse_bekannt || eigener_kopf;
+    e.von = s->y0;
+    e.bis = s->y0 + s->z->hoehe * s->fy;
     if (setjmp(e.raus)) goto ende;
     jpeg_create_decompress(&d);
     d.src = &q.m;
@@ -269,24 +292,28 @@ static int jpeg_dekodieren(const rohseite *r, skalierer *s) {
     memset(q.n, 0, sizeof q.n);
     q.i = 0;
     q.m.bytes_in_buffer = 0;
-    if (!eigener_kopf) { q.teil[0] = kopf; q.n[0] = bildkopf(r, kopf); }
+    if (!eigener_kopf) { q.teil[0] = kopf; q.n[0] = bildkopf(r, r->dri ? r->dri : dri_suchen(r), kopf); }
     q.teil[1] = r->daten;
     q.n[1] = r->n;
     if (jpeg_read_header(&d, TRUE) != JPEG_HEADER_OK) goto ende;
     if (d.num_components == 3) { d.jpeg_color_space = JCS_YCbCr; d.out_color_space = JCS_RGB; }
     jpeg_start_decompress(&d);
+    if (d.restart_interval)                     /* ab der naechsten Marke ist das Bild wieder in Ordnung */
+        e.nachwirkung = (long)((d.restart_interval + d.MCUs_per_row - 1) / d.MCUs_per_row + 1) * d.max_v_samp_factor * DCTSIZE;
     s->kan = d.output_components;
     s->sb = d.output_width;
     if ((s->kan != 1 && s->kan != 3) || s->kan > (r->farbe ? 3 : 1)) goto ende;
     zeile = malloc((size_t)d.output_width * (size_t)d.output_components);
     if (!zeile) { erg = -2; goto ende; }
-    while (d.output_scanline < d.output_height) {
+    while (d.output_scanline < d.output_height && s->ziel_y < s->z->hoehe) {
         JSAMPROW z = zeile;
         jpeg_read_scanlines(&d, &z, 1);
+        if (e.ende >= 0) break;                 /* diese Zeile liegt schon hinter dem Papier */
         zeile_hinein(s, zeile);
     }
-    if (e.defekt) { ir_debug(0, "Bilddaten beschaedigt oder nicht verstanden; Seite verworfen"); goto ende; }
-    if (e.m.num_warnings) ir_debug(0, "JPEG: %ld Warnungen, Bild kann am Ende Stoerungen enthalten", e.m.num_warnings);
+    if (!e.ende) goto ende;                     /* gar keine Bilddaten */
+    if (e.defekt >= 0 && (e.ende < 0 || e.defekt < e.ende)) { ir_debug(0, "Bilddaten beschaedigt oder nicht verstanden; Seite verworfen"); goto ende; }
+    if (e.m.num_warnings && e.ende < 0) ir_debug(0, "JPEG: %ld Warnungen; Schaeden liegen ausserhalb des Bereichs oder am Blattende", e.m.num_warnings);
     erg = 0;
 ende:
     jpeg_destroy_decompress(&d);
@@ -331,7 +358,10 @@ int bild_umwandeln(const rohseite *r, const bild_auftrag *a, bild *z) {
             erg = 0;
         }
         if (!erg && s.ziel_y < z->hoehe && s.gewicht > 0) zeile_ausgeben(&s);
-        if (!erg && !s.ziel_y) erg = -1;
+        if (!erg && !s.ziel_y) {
+            if (!r->groesse_bekannt && s.y) s.ziel_y = z->hoehe;    /* Papier endet vor dem Bereich: weisse Seite */
+            else erg = -1;
+        }
         if (!erg) z->hoehe = s.ziel_y;
     }
     free(s.zeile);

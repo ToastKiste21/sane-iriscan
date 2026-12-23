@@ -184,7 +184,7 @@ static ir_status block_lesen(scanner *s, rohseite *p, blockende *e) {
     }
     e->seitenende = true;
     p->n += x->gueltig < BLOCK ? x->gueltig : BLOCK;
-    if (x->breite && x->hoehe) { p->breite = x->breite; p->hoehe = x->hoehe; }
+    if (x->breite && x->hoehe) { p->breite = x->breite; p->hoehe = x->hoehe; p->groesse_bekannt = true; }
     p->dri = x->dri;
     ir_debug(2, "Seite: %ux%u, %zu Byte", p->breite, p->hoehe, p->n);
     return IR_OK;
