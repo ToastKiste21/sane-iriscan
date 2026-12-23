@@ -13,7 +13,7 @@ falls das Gerät sie meldet. **Kann nicht:** Firmware-Updates, Tastenanzeige än
 Pakete baut `paket/bauen.sh debian|ubuntu|fedora|opensuse|arch` im Container nach `ausgabe/<Distribution>/<Zeit>/`. Danach zum Beispiel:
 ```sh
 sudo apt install ./ausgabe/debian/*/sane-iriscan_*.deb
-sudo dnf install ./ausgabe/fedora/*/sane-iriscan-*.rpm
+sudo dnf install --nogpgcheck ./ausgabe/fedora/*/sane-iriscan-*.rpm
 sudo zypper install --allow-unsigned-rpm ./ausgabe/opensuse/*/sane-iriscan-*.rpm
 sudo pacman -U ausgabe/arch/*/sane-iriscan-*.pkg.tar.zst
 ```
