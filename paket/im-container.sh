@@ -1,6 +1,6 @@
 #!/bin/bash
 # Laeuft im Container: bauen, testen, Paket installieren, laden, deinstallieren. Ergebnis nach /ausgabe
-set -e
+set -eo pipefail
 sorte=$1; version=$2; PS4='+ '
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 case $sorte in
@@ -15,11 +15,12 @@ case $sorte in
 esac
 mkdir -p /bau && cd /bau && tar xf /quelle.tar.gz && cd "sane-iriscan-$version"
 cmake -B build -DCMAKE_INSTALL_PREFIX=/usr | grep SANE-Backends
-cmake --build build 2>&1 | grep -iE 'warning|error' || true
+cmake --build build > /tmp/bau.log 2>&1 || { tail -40 /tmp/bau.log; exit 1; }
+grep -iE 'warning|error' /tmp/bau.log || true
 ctest --test-dir build -j2 --output-on-failure | tail -60
 if [ "$art" = ARCH ]; then
   useradd -m bauer; mkdir /pk; cp paket/PKGBUILD /pk; cp /quelle.tar.gz "/pk/sane-iriscan-$version.tar.gz"; chown -R bauer /pk
-  (cd /pk && runuser -u bauer -- makepkg -f 2>&1 | grep -iE 'warn|error|finished' || true)
+  (cd /pk && runuser -u bauer -- makepkg -f > /tmp/makepkg.log 2>&1 || { tail -40 /tmp/makepkg.log; exit 1; })
   rm -f /pk/*-debug-*; cp /pk/*.pkg.tar.zst /ausgabe/
   pacman -U --noconfirm /ausgabe/*.pkg.tar.zst >/dev/null; liste="pacman -Qlq sane-iriscan"; weg="pacman -R --noconfirm sane-iriscan"
 else
@@ -38,6 +39,7 @@ LD_LIBRARY_PATH=/sim scanimage -L
 [ "$(ls /tmp/p*.png | wc -l)" = 4 ]
 iriscan-tasten --help >/dev/null; iriscan-scan --help
 $weg >/dev/null 2>&1
-if find / -xdev \( -path /bau -o -path /pk -o -path /ausgabe -o -path /proc \) -prune -o -name '*iriscan*' -print | grep -vE '/var/(log|lib|cache)/' ; then echo "Reste nach dem Deinstallieren"; exit 1; fi
+reste=$(find / -xdev \( -path /bau -o -path /pk -o -path /ausgabe -o -path /proc \) -prune -o -name '*iriscan*' -print 2>/dev/null | grep -vE '/var/(log|lib|cache)/' || true)
+[ -z "$reste" ] || { echo "Reste nach dem Deinstallieren:"; echo "$reste"; exit 1; }
 scanimage -L >/dev/null; chown -R "$BESITZER" /ausgabe
 echo "ERGEBNIS $sorte: in Ordnung"

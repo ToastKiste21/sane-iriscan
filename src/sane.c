@@ -118,7 +118,7 @@ typedef struct {
     SANE_Word dpi[sizeof DPI / sizeof *DPI + 1];
     SANE_Range x, y;
     bool laeuft;                         /* zwischen sane_start und Seitenende/Abbruch */
-    volatile sig_atomic_t im_start;      /* sane_start arbeitet gerade */
+    atomic_bool belegt;                  /* ein Aufruf arbeitet gerade mit Puffern und Geraet */
     bool hinten_wartet;                  /* Rueckseite liegt noch bereit */
     auftrag blatt;                       /* Einstellungen, mit denen das Blatt gescannt wurde */
     bild b;
@@ -427,9 +427,25 @@ static bool blatt_gleich(const auftrag *a, const auftrag *b) {
     return a->farbe == b->farbe && a->dpi == b->dpi && a->seiten == b->seiten;
 }
 
-EXPORT SANE_Status sane_start(SANE_Handle p) {
-    griff *h = p;
-    if (!h) return SANE_STATUS_INVAL;
+/* sane_cancel darf aus einem Signal oder anderem Thread kommen, waehrend sane_start oder sane_read laeuft.
+ * Dann setzt es nur das Abbruchzeichen; der unterbrochene Aufruf raeumt in verlassen() auf. */
+static void aufraeumen(griff *h) {
+    seite_fertig(h);
+    h->hinten_wartet = false;
+    scanner_auftrag_ende(&h->s);
+    for (int i = 0; i < 2; i++) rohseite_leeren(&h->s.seite[i]);
+    atomic_store(&h->s.abbruch, false);
+}
+static SANE_Status verlassen(griff *h, SANE_Status r) {
+    for (;;) {
+        if (atomic_load(&h->s.abbruch)) { aufraeumen(h); r = SANE_STATUS_CANCELLED; }
+        atomic_store(&h->belegt, false);
+        /* Kam der Abbruch zwischen Pruefung und Freigabe, sind wir noch einmal zustaendig */
+        if (!atomic_load(&h->s.abbruch) || atomic_exchange(&h->belegt, true)) return r;
+    }
+}
+
+static SANE_Status seite_holen(griff *h) {
     if (h->laeuft) return SANE_STATUS_DEVICE_BUSY;
     auftrag a = scan_wunsch(h);
     bild_auftrag bw = bild_wunsch(h);
@@ -438,16 +454,14 @@ EXPORT SANE_Status sane_start(SANE_Handle p) {
     if (bw.breite <= 0 || bw.hoehe <= 0) return SANE_STATUS_INVAL;
     if (h->hinten_wartet && blatt_gleich(&h->blatt, &a)) {
         seite = 1;
-    } else {
-        h->im_start = 1;
-        ir_status r = scanner_blatt(&h->s, &a);
-        h->im_start = 0;
         h->hinten_wartet = false;
+    } else {
+        h->hinten_wartet = false;
+        ir_status r = scanner_blatt(&h->s, &a);
         if (r) return status(r, &h->s.g.sense);
         h->blatt = a;
         h->hinten_wartet = a.seiten == SEITE_DUPLEX;
     }
-    if (seite == 1) h->hinten_wartet = false;
     int r = bild_umwandeln(&h->s.seite[seite], &bw, &h->b);
     rohseite_leeren(&h->s.seite[seite]);
     if (r) return r == -2 ? SANE_STATUS_NO_MEM : SANE_STATUS_IO_ERROR;
@@ -456,10 +470,14 @@ EXPORT SANE_Status sane_start(SANE_Handle p) {
     return SANE_STATUS_GOOD;
 }
 
-EXPORT SANE_Status sane_read(SANE_Handle p, SANE_Byte *ziel, SANE_Int max, SANE_Int *n) {
+EXPORT SANE_Status sane_start(SANE_Handle p) {
     griff *h = p;
-    if (n) *n = 0;
-    if (!h || !n || !ziel || max < 0) return SANE_STATUS_INVAL;
+    if (!h) return SANE_STATUS_INVAL;
+    if (atomic_exchange(&h->belegt, true)) return SANE_STATUS_DEVICE_BUSY;
+    return verlassen(h, seite_holen(h));
+}
+
+static SANE_Status stueck_lesen(griff *h, SANE_Byte *ziel, SANE_Int max, SANE_Int *n) {
     if (!h->laeuft) return SANE_STATUS_CANCELLED;
     size_t rest = (size_t)h->b.hoehe * (size_t)h->b.bytes_je_zeile - h->gelesen;
     if (!rest) { seite_fertig(h); return SANE_STATUS_EOF; }
@@ -470,15 +488,21 @@ EXPORT SANE_Status sane_read(SANE_Handle p, SANE_Byte *ziel, SANE_Int max, SANE_
     return SANE_STATUS_GOOD;
 }
 
+EXPORT SANE_Status sane_read(SANE_Handle p, SANE_Byte *ziel, SANE_Int max, SANE_Int *n) {
+    griff *h = p;
+    if (n) *n = 0;
+    if (!h || !n || !ziel || max < 0) return SANE_STATUS_INVAL;
+    if (atomic_exchange(&h->belegt, true)) return SANE_STATUS_DEVICE_BUSY;
+    SANE_Status r = verlassen(h, stueck_lesen(h, ziel, max, n));
+    if (r) *n = 0;
+    return r;
+}
+
 EXPORT void sane_cancel(SANE_Handle p) {
     griff *h = p;
     if (!h) return;
-    h->s.abbruch = 1;
-    if (h->im_start) return;             /* aus Signal oder anderem Thread: sane_start raeumt auf */
-    seite_fertig(h);
-    h->hinten_wartet = false;
-    scanner_auftrag_ende(&h->s);
-    for (int i = 0; i < 2; i++) rohseite_leeren(&h->s.seite[i]);
+    atomic_store(&h->s.abbruch, true);
+    if (!atomic_exchange(&h->belegt, true)) verlassen(h, SANE_STATUS_CANCELLED);
 }
 
 EXPORT SANE_Status sane_set_io_mode(SANE_Handle p, SANE_Bool nicht_blockierend) {

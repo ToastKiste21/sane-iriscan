@@ -1,7 +1,7 @@
 #!/bin/bash
 # Zeichnet Befehlsfolgen des Originaltreibers je Modus auf: mitschneiden.sh ZIEL
 # Aufrufe laufen parallel, hoechstens 8 gleichzeitig.
-set -u; cd "$(dirname "$0")"; Z=$(realpath -m "${1:?Zielordner}")
+set -u; cd "$(dirname "$0")" || exit; Z=$(realpath -m "${1:?Zielordner}")
 eins(){ n=$1; quelle=$2; modus=$3; dpi=$4; shift 4
   d=$Z/$n; mkdir -p "$d/DrvLog"; echo 'DebugLevel 3' > "$d/DrvLog/Debug.conf"; : > "$d/usb.log"
   env "$@" AUS="$d" SIM_PROTOKOLL=/aus/usb.log timeout 15 ./sandkasten.sh scanimage --batch=/aus/%d.pnm --mode "$modus" --resolution "$dpi" --source "$quelle" > "$d/aus.txt" 2>&1

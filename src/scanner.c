@@ -210,13 +210,13 @@ static ir_status blatt_lesen(scanner *s) {
 ir_status scanner_blatt(scanner *s, const auftrag *a) {
     unsigned x, y;
     ir_status r;
-    s->abbruch = 0;
     for (int i = 0; i < 2; i++) rohseite_leeren(&s->seite[i]);
     if (s->im_auftrag && !gleich(&s->a, a)) scanner_auftrag_ende(s);
     if (!s->im_auftrag) {
         if ((r = auftrag_beginnen(s, a))) goto fehler;
     } else {
-        if (!s->papier_bekannt && (r = ir_papier(&s->g, &s->papier))) goto fehler;
+        /* "Leer" kann veraltet sein: Inzwischen kann jemand nachgelegt haben */
+        if (!(s->papier_bekannt && s->papier) && (r = ir_papier(&s->g, &s->papier))) goto fehler;
         if (!s->papier) {
             s->g.sense = (ir_sense){ .key = 2, .code = SENSE_LEER };
             r = IR_SENSE;
@@ -247,6 +247,7 @@ ir_status scanner_blatt(scanner *s, const auftrag *a) {
     r = ir_blatt_beenden(&s->g);
     if (r == IR_SENSE && s->g.sense.code == SENSE_DOPPELEINZUG && !a->doppeleinzug) r = IR_OK;
     if (r) goto fehler;
+    if (s->abbruch) { r = IR_ABBRUCH; goto fehler; }
     if (!s->papier_bekannt) {
         /* Ein Fehler hier betrifft erst das naechste Blatt */
         if (!ir_papier(&s->g, &s->papier)) s->papier_bekannt = true;

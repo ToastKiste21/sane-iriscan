@@ -10,7 +10,7 @@
 
 enum { BEF_INQUIRY = 0xE2, BEF_SENSE = 0xE3, BEF_FENSTER = 0xE4, BEF_START = 0xE6, BEF_ENDE = 0xE7,
        BEF_PAPIER = 0xE8, BEF_LESEN = 0xA8, BEF_SENDEN = 0xAA };
-enum { FRIST_KURZ = 15000, FRIST_LANG = 90000, SENSE_LAENGE = 0x2C, INQUIRY_MAX = 1024 };
+enum { FRIST_KURZ = 15000, FRIST_LANG = 90000, FRIST_LEEREN = 200, SENSE_LAENGE = 0x2C, INQUIRY_MAX = 1024 };
 
 static int debug_stufe;
 
@@ -100,6 +100,12 @@ gestoert:
     if (s != IR_WEG) {
         libusb_clear_halt(g->usb, g->ep_ein);
         libusb_clear_halt(g->usb, g->ep_aus);
+        /* Rest der Antwort verwerfen, sonst gilt er als Beginn der naechsten */
+        uint8_t rest[4096];
+        for (int i = 0, k = 1; i < 256 && k > 0; i++) {
+            k = 0;
+            if (libusb_bulk_transfer(g->usb, g->ep_ein, rest, sizeof rest, &k, FRIST_LEEREN)) break;
+        }
     }
     return s;
 }

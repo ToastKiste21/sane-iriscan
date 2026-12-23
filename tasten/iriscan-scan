@@ -4,13 +4,18 @@
 set -u
 taste="" funktion="" profil=""
 konfig="${XDG_CONFIG_HOME:-$HOME/.config}/iriscan/tasten.conf"
+aufruf() { echo "Aufruf: iriscan-scan [--profil NAME] [--taste CODE] [--funktion NR] [--konfig DATEI]"; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --taste) taste="${2:-}"; shift 2 ;;
-    --funktion) funktion="${2:-}"; shift 2 ;;
-    --profil) profil="${2:-}"; shift 2 ;;
-    --konfig) konfig="${2:-}"; shift 2 ;;
-    *) echo "Aufruf: iriscan-scan [--profil NAME] [--taste CODE] [--funktion NR] [--konfig DATEI]"; [ "$1" = --help ]; exit ;;
+    --help) aufruf; exit 0 ;;
+    --taste|--funktion|--profil|--konfig) [ $# -ge 2 ] || { echo "$1 braucht einen Wert" >&2; aufruf >&2; exit 2; } ;;
+  esac
+  case "$1" in
+    --taste) taste="$2"; shift 2 ;;
+    --funktion) funktion="$2"; shift 2 ;;
+    --profil) profil="$2"; shift 2 ;;
+    --konfig) konfig="$2"; shift 2 ;;
+    *) aufruf >&2; exit 2 ;;
   esac
 done
 
@@ -73,22 +78,33 @@ scanimage "${arg[@]}" 2> "$tmp/meldungen"
 rc=$?
 shopt -s nullglob
 seiten=("$tmp"/*."$bild")
+# scanimage endet immer mit "Batch terminated"; die Ursache steht in der Zeile "scanimage: ..."
+ursache="$(grep '^scanimage: ' "$tmp/meldungen" | tail -n1)"; ursache="${ursache#scanimage: }"
+[ -n "$ursache" ] || ursache="$(tail -n1 "$tmp/meldungen")"
 if [ ${#seiten[@]} -eq 0 ]; then
   if grep -qi "out of documents" "$tmp/meldungen"; then melde "Kein Papier im Einzug"
-  else melde "Scan fehlgeschlagen: $(tail -n1 "$tmp/meldungen")"; fi
+  else melde "Scan fehlgeschlagen: $ursache"; fi
   exit 1
 fi
 warnung=""
 # 7 = SANE_STATUS_NO_DOCS: normales Ende eines Stapels
-[ $rc -eq 0 ] || [ $rc -eq 7 ] || warnung=" Unvollstaendig: $(tail -n1 "$tmp/meldungen")"
+[ $rc -eq 0 ] || [ $rc -eq 7 ] || warnung=" Unvollstaendig: $ursache"
 
+# Lassen sich die Seiten nicht ablegen, bleibt der Zwischenordner mit den Scans stehen
+nicht_abgelegt() {
+  trap - EXIT
+  melde "Speichern fehlgeschlagen. Die ${#seiten[@]} Seiten liegen noch in $tmp"
+  exit 1
+}
 name="Scan_$(date +%Y-%m-%d_%H-%M-%S)"; ziel="$ordner/$name"; n=1
 while [ -e "$ziel.pdf" ] || [ -e "$ziel" ]; do n=$((n + 1)); ziel="$ordner/${name}_$n"; done
 if [ "${w[format]}" = pdf ] && command -v img2pdf >/dev/null && img2pdf --output "$tmp/fertig.pdf" -- "${seiten[@]}"; then
-  mv -n -- "$tmp/fertig.pdf" "$ziel.pdf"; ziel="$ziel.pdf"
+  ziel="$ziel.pdf"
+  mv -n -- "$tmp/fertig.pdf" "$ziel" && [ -s "$ziel" ] && [ ! -e "$tmp/fertig.pdf" ] || nicht_abgelegt
 else
   [ "${w[format]}" = pdf ] && warnung+=" Kein PDF (img2pdf fehlt oder scheitert), Einzelbilder behalten."
-  mkdir "$ziel" && mv -n -- "${seiten[@]}" "$ziel/"
+  mkdir "$ziel" && mv -n -- "${seiten[@]}" "$ziel/" || nicht_abgelegt
+  for s in "${seiten[@]}"; do [ ! -e "$s" ] || nicht_abgelegt; done
 fi
 melde "${#seiten[@]} Seite(n) gespeichert: $ziel$warnung"
 echo "$ziel"

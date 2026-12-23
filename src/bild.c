@@ -10,8 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <jpeglib.h>
+#include <jerror.h>
 
-typedef struct { struct jpeg_error_mgr m; jmp_buf raus; } fehler;
+typedef struct { struct jpeg_error_mgr m; jmp_buf raus; bool defekt; } fehler;
 
 static void fehler_raus(j_common_ptr c) {
     char t[JMSG_LENGTH_MAX];
@@ -23,6 +24,35 @@ static void fehler_still(j_common_ptr c) {
     char t[JMSG_LENGTH_MAX];
     c->err->format_message(c, t);
     ir_debug(2, "JPEG: %s", t);
+}
+
+/* libjpeg fuellt beschaedigte Stellen grau und warnt nur. Schaeden in den letzten Zeilen duldet der Treiber
+ * (Blattende), alles davor macht die Seite unbrauchbar. */
+static void warnung(j_common_ptr c, int stufe) {
+    if (stufe >= 0) return;
+    c->err->num_warnings++;
+    fehler_still(c);
+    j_decompress_ptr d = (j_decompress_ptr)c;
+    switch (c->err->msg_code) {
+    case JWRN_HIT_MARKER: case JWRN_HUFF_BAD_CODE: case JWRN_JPEG_EOF: case JWRN_MUST_RESYNC:
+        if (d->output_scanline < d->output_height - d->output_height / 20) ((fehler *)c->err)->defekt = true;
+    }
+}
+
+/* Restart-Intervall aus den Marken in den Daten bestimmen, wenn das Geraet keines meldet; 0 = keine Marken */
+static uint32_t dri_suchen(const rohseite *r) {
+    uint64_t marken = 0;
+    for (size_t i = 0; i + 1 < r->n; i++)
+        if (r->daten[i] == 0xFF && r->daten[i + 1] >= 0xD0 && r->daten[i + 1] <= 0xD7) marken++;
+    if (!marken) return 0;
+    uint32_t zeile = r->farbe ? (r->breite + 15) / 16 : (r->breite + 7) / 8;
+    uint64_t mcu = (uint64_t)zeile * ((r->hoehe + 7) / 8);
+    /* marken + 1 Abschnitte: kleinstes und groesstes moegliches Intervall */
+    uint64_t von = (mcu + marken) / (marken + 1), bis = (mcu - 1) / marken;
+    uint64_t dri = (von + zeile - 1) / zeile * zeile;           /* ueblich: ganze Blockzeilen */
+    if (dri > bis) dri = von;
+    ir_debug(1, "JPEG: kein Restart-Intervall gemeldet, aber %llu Marken; nehme %llu", (unsigned long long)marken, (unsigned long long)dri);
+    return dri <= 0xffff ? (uint32_t)dri : 0;
 }
 
 void bild_quant(uint8_t tabelle[128], int qualitaet) {
@@ -100,6 +130,7 @@ static int tabellen(const rohseite *r, uint8_t **aus, unsigned long *n) {
 }
 
 static size_t bildkopf(const rohseite *r, uint8_t *p) {
+    uint32_t dri = r->dri ? r->dri : dri_suchen(r);
     uint8_t *a = p;
     int nk = r->farbe ? 3 : 1;
     *p++ = 0xFF; *p++ = 0xD8;
@@ -110,7 +141,7 @@ static size_t bildkopf(const rohseite *r, uint8_t *p) {
     setze16(p, r->breite); p += 2;
     *p++ = (uint8_t)nk;
     for (int i = 0; i < nk; i++) { *p++ = (uint8_t)(i + 1); *p++ = nk == 3 && i == 0 ? 0x21 : 0x11; *p++ = i ? 1 : 0; }
-    if (r->dri) { *p++ = 0xFF; *p++ = 0xDD; *p++ = 0; *p++ = 4; setze16(p, r->dri); p += 2; }
+    if (dri) { *p++ = 0xFF; *p++ = 0xDD; *p++ = 0; *p++ = 4; setze16(p, dri); p += 2; }
     *p++ = 0xFF; *p++ = 0xDA;                       /* SOS */
     setze16(p, (uint32_t)(6 + 2 * nk)); p += 2;
     *p++ = (uint8_t)nk;
@@ -226,6 +257,8 @@ static int jpeg_dekodieren(const rohseite *r, skalierer *s) {
     d.err = jpeg_std_error(&e.m);
     e.m.error_exit = fehler_raus;
     e.m.output_message = fehler_still;
+    e.m.emit_message = warnung;
+    e.defekt = false;
     if (setjmp(e.raus)) goto ende;
     jpeg_create_decompress(&d);
     d.src = &q.m;
@@ -252,7 +285,8 @@ static int jpeg_dekodieren(const rohseite *r, skalierer *s) {
         jpeg_read_scanlines(&d, &z, 1);
         zeile_hinein(s, zeile);
     }
-    if (e.m.num_warnings) ir_debug(1, "JPEG: %ld Warnungen, Bild kann Stoerungen enthalten", e.m.num_warnings);
+    if (e.defekt) { ir_debug(0, "Bilddaten beschaedigt oder nicht verstanden; Seite verworfen"); goto ende; }
+    if (e.m.num_warnings) ir_debug(0, "JPEG: %ld Warnungen, Bild kann am Ende Stoerungen enthalten", e.m.num_warnings);
     erg = 0;
 ende:
     jpeg_destroy_decompress(&d);
@@ -276,7 +310,8 @@ int bild_umwandeln(const rohseite *r, const bild_auftrag *a, bild *z) {
     s.y0 = a->oben * a->geraet_y;
     /* Papier kuerzer als der gewuenschte Bereich: nur vorhandene Zeilen liefern */
     double da = (r->hoehe - s.y0) / s.fy;
-    if (da < z->hoehe) z->hoehe = da < 1 ? 1 : (int)(da + 1e-6);
+    bool daneben = da < 1;          /* Bereich liegt ganz unterhalb des Blatts: weisse Seite */
+    if (da < z->hoehe && !daneben) z->hoehe = (int)(da + 1e-6);
     s.kan = r->farbe ? 3 : 1;
     s.sb = r->breite;
     kurve_bauen(s.kurve, a->helligkeit, a->kontrast);
@@ -285,7 +320,10 @@ int bild_umwandeln(const rohseite *r, const bild_auftrag *a, bild *z) {
     s.summe = calloc((size_t)z->breite * 3, sizeof *s.summe);
     if (z->daten && s.zeile && s.summe) {
         if (a->modus != BILD_SW) memset(z->daten, 255, (size_t)z->hoehe * (size_t)z->bytes_je_zeile);
-        if (r->jpeg) {
+        if (daneben) {
+            s.ziel_y = z->hoehe;
+            erg = 0;
+        } else if (r->jpeg) {
             erg = jpeg_dekodieren(r, &s);
         } else {
             size_t zl = (size_t)r->breite * (size_t)s.kan;

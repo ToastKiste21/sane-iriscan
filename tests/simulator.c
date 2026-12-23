@@ -12,6 +12,9 @@
  *           SIM_DRI Restart-Intervall in MCU (ohne Angabe: eine MCU-Zeile, 0 = keine Marker)
  *           SIM_DUPLEX Uebertragungsart 7 (Standard), 0 oder 6
  *           SIM_INQUIRY Inquiry-Bytes ueberschreiben, z. B. 5c=ff,58=20
+ *           SIM_DRI_FALSCH n = falsches Restart-Intervall melden
+ *           SIM_NACHLEGEN n = n Blaetter, sobald der Einzug nach einem Blatt als leer gemeldet wurde
+ *           SIM_KENNUNG_EGAL 1 = Befehle mit fremder Kennung annehmen, mit eigener antworten
  *           SIM_BELEGT n = die ersten n claim-Aufrufe melden belegt
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <libusb-1.0/libusb.h>
@@ -130,7 +133,7 @@ static void erzeuge(int i, int hinten) {
         }
         if (farbe) { k.comp_info[0].h_samp_factor = 2; k.comp_info[0].v_samp_factor = 1; }
         k.restart_interval = getenv("SIM_DRI") ? atoi(getenv("SIM_DRI")) : (int)((b + (farbe ? 15 : 7)) / (farbe ? 16 : 8));
-        seite[i].dri = getenv("SIM_DRI_FEHLT") ? 0 : k.restart_interval;
+        seite[i].dri = getenv("SIM_DRI_FEHLT") ? 0 : getenv("SIM_DRI_FALSCH") ? atoi(getenv("SIM_DRI_FALSCH")) : k.restart_interval;
         jpeg_start_compress(&k, TRUE);
         uint8_t *z = malloc(b * 3);
         for (uint32_t y = 0; y < h; y++) {
@@ -264,7 +267,7 @@ int libusb_claim_interface(libusb_device_handle *h, int i) { (void)h; (void)i;
     static int n; return n++ < atoi(env("SIM_BELEGT", "0")) ? LIBUSB_ERROR_BUSY : 0; }
 int libusb_release_interface(libusb_device_handle *h, int i) { (void)h; (void)i; return 0; }
 int libusb_set_interface_alt_setting(libusb_device_handle *h, int i, int a) { (void)h; (void)i; (void)a; return 0; }
-int libusb_clear_halt(libusb_device_handle *h, unsigned char e) { (void)h; (void)e; phase = RUHE; return 0; }
+int libusb_clear_halt(libusb_device_handle *h, unsigned char e) { (void)h; (void)e; return 0; }   /* verwirft bereits anstehende Daten nicht */
 int libusb_reset_device(libusb_device_handle *h) { (void)h; phase = RUHE; return 0; }
 int libusb_kernel_driver_active(libusb_device_handle *h, int i) { (void)h; (void)i; return 0; }
 int libusb_detach_kernel_driver(libusb_device_handle *h, int i) { (void)h; (void)i; return LIBUSB_ERROR_NOT_FOUND; }
@@ -275,7 +278,7 @@ const char *LIBUSB_CALL libusb_strerror(int e) { return libusb_error_name(e); }
 int libusb_control_transfer(libusb_device_handle *h, uint8_t rt, uint8_t rq, uint16_t v, uint16_t i, unsigned char *d, uint16_t n, unsigned t) {
     (void)h; (void)t; pthread_mutex_lock(&riegel); int r = n;
     if (weg) r = LIBUSB_ERROR_NO_DEVICE;
-    else if (rt != 0x40 || rq != 4 || v || i || n != 12 || d[1] != K0 || d[2] != K1) { proto("UNGUELTIGER CONTROL %02x %02x %u\n", rt, rq, n); r = LIBUSB_ERROR_PIPE; }
+    else if (rt != 0x40 || rq != 4 || v || i || n != 12 || ((d[1] != K0 || d[2] != K1) && !getenv("SIM_KENNUNG_EGAL"))) { proto("UNGUELTIGER CONTROL %02x %02x %u\n", rt, rq, n); r = LIBUSB_ERROR_PIPE; }
     else {
         if (phase != RUHE) proto("PHASENFEHLER vor Befehl (%d)\n", phase);
         memcpy(cdb, d, 12); hex("CMD ", d, 12); status_wert = 0; antwort_pos = antwort_len = 0;
@@ -287,6 +290,7 @@ int libusb_control_transfer(libusb_device_handle *h, uint8_t rt, uint8_t rq, uin
             s32(a + 9, sense.gueltig); s32(a + 0x13, sense.breite); s32(a + 0x17, sense.hoehe); s32(a + 0x1b, sense.groesse); s32(a + 0x25, sense.modus); s16(a + 0x1f, sense.dri); s32(a + 0x21, sense.zeile);
             memset(&sense, 0, sizeof sense); antwort_len = 0x2c; phase = DATEN_EIN; break; }
         case 0xE8: memset(antwort, 0, 5); antwort[0] = K0; antwort[1] = K1; antwort[2] = 1; antwort[3] = 5; antwort[4] = blaetter > 0; antwort_len = 5;
+            { static int nachgelegt; const char *z = getenv("SIM_NACHLEGEN"); if (z && !nachgelegt && blatt_nr && blaetter <= 0) { nachgelegt = 1; blaetter = atoi(z); } }
             phase = cdb[9] == 2 ? DATEN_AUS : DATEN_EIN; break;
         case 0xE4: case 0xAA: phase = DATEN_AUS; break;
         case 0xE6: belege(cdb[11]); phase = STATUS; break;
@@ -308,7 +312,7 @@ int libusb_bulk_transfer(libusb_device_handle *h, unsigned char e, unsigned char
         if (g16(cdb + 3) || cdb[0] != 0xA8) hex("  IN", d, k); else proto("  BILD[%d]\n", k);
         if (antwort_pos == antwort_len) phase = STATUS; }
     else if (phase == STATUS) { if (n < 3) r = LIBUSB_ERROR_OVERFLOW; else { d[0] = K0; d[1] = K1; d[2] = status_wert; k = 3; phase = RUHE; if (status_wert) proto("  STATUS %02x sense %02x%02x\n", status_wert, sense.asc, sense.ascq); } }
-    else { proto("PHASENFEHLER IN\n"); r = LIBUSB_ERROR_TIMEOUT; }
+    else { if (t >= 1000) proto("PHASENFEHLER IN\n");      /* kurze Frist: absichtliches Leerlesen */ r = LIBUSB_ERROR_TIMEOUT; }
     if (g) *g = k;
     pthread_mutex_unlock(&riegel); return r;
 }

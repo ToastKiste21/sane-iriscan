@@ -2,6 +2,7 @@
 """Fehler- und Sonderfaelle gegen den simulierten Scanner. Aufruf: faelle.py BAUORDNER"""
 import glob, os, re, shutil, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
+from PIL import Image
 hier = os.path.dirname(os.path.abspath(__file__)); wurzel = os.path.dirname(hier); bau = os.path.abspath(sys.argv[1])
 asan = b"__asan_init" in open(f"{bau}/be/libsane-iriscan.so.1", "rb").read()
 VOR = " ".join(subprocess.run(["gcc", f"-print-file-name={l}"], capture_output=True, text=True).stdout.strip() for l in ("libasan.so", "libubsan.so")) if asan else ""
@@ -28,7 +29,7 @@ def scan(name, sim, arg, rc, bilder, text="", sauber=True, pruef=None):
         if re.search("Sanitizer|runtime error", r.stderr): f.append("Sanitizer meldet einen Fehler")
         if "PHASENFEHLER" in log or ("UNGUELTIG" in log and "SIM_KENNUNG" not in sim): f.append("Protokollfehler")
         if sauber and not ende(log): f.append("Blatt/Auftrag nicht beendet")
-        if pruef and (e := pruef(d, log)): f.append(e)
+        if n and pruef and (e := pruef(d, log)): f.append(e)
         return name, f, r.stderr[-2500:]
     finally: shutil.rmtree(d)
 
@@ -37,6 +38,15 @@ def groesse(b, h):
         k = open(f"{d}/1.pnm", "rb").read(60).split(b"\n"); k = [z for z in k if not z.startswith(b"#")]
         g = tuple(map(int, k[1].split())); return None if abs(g[0] - b) < 2 and abs(g[1] - h) < 3 else f"Groesse {g} statt {(b, h)}"
     return p
+def rahmen(s):   # Einzelbild; prueft, ob es dem Testbild entspricht
+    def p(d, log):
+        i = Image.open(f"{d}/1.pnm"); b, h = i.size
+        for x, y in ((.2, .3), (.5, .5), (.8, .95)):
+            gx = (4.728 + x * 210) / 219.456; c = (gx * 255, y * 255, 40); ist = i.getpixel((int(x * (b - 1)), int(y * (h - 1))))
+            if any(abs(a - e) > 14 for a, e in zip(ist, c)): return f"Bild falsch bei {x},{y}: {ist} statt {c}"
+    return p
+def weiss(d, log):
+    i = Image.open(f"{d}/1.pnm"); return None if i.getextrema() == ((255, 255),) * 3 and i.size == (1240, 295) else f"nicht weiss: {i.getextrema()} {i.size}"
 def flag(d, log): return None if re.search(r"OUT\[96\](?: ..){62} 10 ", log) else "Schalter fuer Doppeleinzug nicht gesetzt"
 def auftrag_zu(d, log): return None if re.search(r"CMD.* e7 .* 02$", log, re.M) else "Auftrag nicht beendet"
 def keine_nvram(d, log): return "NVRAM angefasst" if re.search(r"CMD.* a[8a] .. .. 00 69", log) else None
@@ -82,6 +92,39 @@ def tasten(name, sim, soll):
         return name, f, (r.stdout + r.stderr)[-2500:]
     finally: shutil.rmtree(d)
 
+def signale(name, saat):
+    """sane_cancel aus einem Signal zu wechselnden Zeitpunkten, siehe abbruch.c"""
+    d = tempfile.mkdtemp(prefix="iriscan-"); open(f"{d}/usb.log", "w").close()
+    try:
+        e = umgebung(d, {"SIM_BLAETTER": "100000"}) | {"PROG": f"{bau}/abbruch", "SANE_DEBUG_IRISCAN": "0"}
+        r = subprocess.run([f"{hier}/lauf.sh", saat, "8" if asan else "15"], env=e, capture_output=True, text=True, timeout=55); f = []
+        if r.returncode: f.append(f"Rueckgabe {r.returncode}")
+        if not ende(open(f"{d}/usb.log").read()): f.append("Blatt/Auftrag nicht beendet")
+        return name, f, (r.stdout + r.stderr)[-2500:]
+    finally: shutil.rmtree(d)
+
+def skript(name, soll_rc, soll, sim={}, arg=[], konfig="", stubs={}, behalten=False):
+    """iriscan-scan ohne Tastendienst"""
+    d = tempfile.mkdtemp(prefix="iriscan-"); open(f"{d}/usb.log", "w").close()
+    try:
+        os.makedirs(f"{d}/bin"); os.makedirs(f"{d}/aus")
+        stubs = {"scanimage": f'unset LD_PRELOAD\nPROG=/usr/bin/scanimage exec "{hier}/lauf.sh" "$@"', "notify-send": "exit 0"} | stubs
+        for n, t in stubs.items():
+            open(f"{d}/bin/{n}", "w").write("#!/bin/sh\n" + t + "\n"); os.chmod(f"{d}/bin/{n}", 0o755)
+        open(f"{d}/k", "w").write(konfig.replace("ORDNER", f"{d}/aus") or f"[standard]\nordner = {d}/aus\ndpi = 100\nformat = bilder\n")
+        try: r = subprocess.run([f"{wurzel}/tasten/iriscan-scan", "--konfig", f"{d}/k", *arg], env=umgebung(d, sim) | {"PATH": f"{d}/bin:{os.environ['PATH']}"},
+                                capture_output=True, text=True, timeout=15)
+        except subprocess.TimeoutExpired: return name, ["haengt"], ""
+        f = []
+        if r.returncode != soll_rc: f.append(f"Rueckgabe {r.returncode} statt {soll_rc}")
+        if soll.lower() not in (r.stdout + r.stderr).lower(): f.append(f"'{soll}' fehlt")
+        if behalten and (not glob.glob(f"{d}/aus/.iriscan-*/0*.jpeg") or "gespeichert:" in r.stderr): f.append("Seiten verloren oder falsche Erfolgsmeldung")
+        return name, f, (r.stdout + r.stderr)[-1500:]
+    finally: shutil.rmtree(d)
+# Vorlage mit allen auskommentierten Einstellungen des Abschnitts [standard]
+VORLAGE = re.sub(r"^# (?=\w+ = )", "", open(f"{wurzel}/tasten/tasten.conf").read().split("# Beispiele")[0], flags=re.M)
+VORLAGE = re.sub(r"^ordner = .*", "ordner = ORDNER", re.sub(r"^befehl = .*", "", VORLAGE, flags=re.M), flags=re.M)
+
 DX = ["--source", "ADF Duplex"]
 F = [
  (scan, "leer", {"SIM_BLAETTER": "0"}, [], 7, 0, "out of documents"),
@@ -106,6 +149,20 @@ F = [
  (scan, "kurzes Blatt", {"SIM_LAENGE": "1500"}, [], 0, 1, "", True, groesse(1240, 750)),
  (scan, "Ausschnitt", {}, ["-l", "20", "-t", "30", "-x", "50.8", "-y", "25.4"], 0, 1, "", True, groesse(300, 150)),
  (scan, "lange Seite", {"SIM_LAENGE": "9000"}, ["--long-paper=yes", "-y", "700"], 0, 1, "", True, groesse(1240, 4134)),
+ (scan, "Papier nachgelegt", {"SIM_NACHLEGEN": "1"}, [], 0, 2),
+ (scan, "Kennung Avision, Antwort trotzdem", {"SIM_KENNUNG": "eaa9", "SIM_KENNUNG_EGAL": "1"}, [], 0, 1, "versuche eaa9"),
+ (scan, "DRI nicht gemeldet", {"SIM_DRI_FEHLT": "1"}, [], 0, 1, "", True, rahmen(0)),
+ (scan, "DRI nicht gemeldet, zwei Zeilen", {"SIM_DRI_FEHLT": "1", "SIM_DRI": "324"}, [], 0, 1, "", True, rahmen(0)),
+ (scan, "DRI falsch gemeldet", {"SIM_DRI_FALSCH": "50"}, [], 9, 0, "beschaedigt"),
+ (scan, "Bereich unterhalb des Blatts", {"SIM_LAENGE": "1000", "SIM_BLAETTER": "2"}, ["-t", "100", "-y", "50"], 0, 2, "", True, weiss),
+ (signale, "Abbruch per Signal A", "1"),
+ (signale, "Abbruch per Signal B", "2"),
+ (skript, "Skript: Ordner nicht anlegbar", 1, "Seiten liegen noch in", {}, [], "", {"mkdir": 'case "$1" in -p) exec /usr/bin/mkdir "$@";; esac; exit 1'}, True),
+ (skript, "Skript: Verschieben scheitert", 1, "Seiten liegen noch in", {}, [], "", {"mv": "exit 1"}, True),
+ (skript, "Skript: Klappe", 1, "cover is open", {"SIM_FEHLER": "klappe:1"}),
+ (skript, "Skript: Stau", 1, "jammed", {"SIM_BLAETTER": "3", "SIM_FEHLER": "stau:2"}),
+ (skript, "Skript: Option ohne Wert", 2, "Aufruf:", {}, ["--profil"]),
+ (skript, "Skript: Vorlage komplett aktiviert", 0, "2 Seite(n) gespeichert", {"SIM_INQUIRY": "59=11,4d=01"}, [], VORLAGE),
  (abbruch, "Strg-C", signal.SIGINT, 1),
  (tasten, "Taste per Interrupt", {"SIM_TASTE": "01 05 00 00 00 00 03"}, "Taste 05, Funktion 3"),
  (tasten, "Taste per Abfrage", {"SIM_TASTE": "01 05 00 00 00 00 03", "SIM_INQUIRY": "7d=20"}, "Taste 05, Funktion 3"),

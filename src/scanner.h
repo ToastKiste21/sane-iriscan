@@ -5,7 +5,7 @@
 
 #include "bild.h"
 #include "protokoll.h"
-#include <signal.h>
+#include <stdatomic.h>
 
 typedef enum { SEITE_VORN = 1, SEITE_DUPLEX = 4, SEITE_HINTEN = 5 } seitenwahl;   /* Werte des Geraets */
 
@@ -25,7 +25,7 @@ typedef struct {
     uint8_t duplex_art;
     uint8_t quant[128];
     auftrag a;                  /* laufender Auftrag */
-    volatile sig_atomic_t abbruch;
+    atomic_bool abbruch;        /* setzt sane_cancel, loescht das Aufraeumen danach */
     rohseite seite[2];          /* 0 = vorn (oder einzige Seite), 1 = hinten */
 } scanner;
 

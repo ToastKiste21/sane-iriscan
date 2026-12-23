@@ -57,7 +57,8 @@ Offen sind außerdem lange Seiten und die USB-ID der Variante „Pro 5 File“. 
 
 ## Entwickeln
 `ctest --test-dir build` testet gegen `tests/simulator.c` (nötig: `scanimage`, Python mit Pillow); `-DSANITIZE=ON` baut mit ASan/UBSan.
-Für den Vergleich mit dem Originaltreiber: `re/originale-laden.sh`, `re/mitschneiden.sh ORDNER`, dann `-DREFERENZ=ORDNER`.
+Für den Vergleich mit dem Originaltreiber (nötig: `bwrap`, `7z`, `bsdtar`), nach dem Bauen in `build`: `re/originale-laden.sh`,
+`re/mitschneiden.sh ORDNER`, dann CMake mit `-DREFERENZ=ORDNER` (vollständiger Pfad) neu aufrufen.
 Protokoll: [doku/protokoll.md](doku/protokoll.md). Originaldateien und Dekompilate gehören nicht ins Repo.
 
 Lizenz: GPL-2.0-or-later. Kein Produkt von IRIS oder Avision.
